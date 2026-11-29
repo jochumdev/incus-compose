@@ -23,8 +23,12 @@ type InstanceDeviceProxyConfig struct {
 	// ListenAddr is the address to listen on.
 	ListenAddr string
 
-	// ListenPort is the port to listen on.
+	// ListenPort is the port to listen on. 0 means none was published, and
+	// one is claimed from ListenRange when the instance is created.
 	ListenPort uint32
+
+	// ListenRange is the range of host ports to claim from when ListenPort is 0.
+	ListenRange [2]uint32
 
 	// ConnectType is the protocol type for the connect side (e.g., "tcp").
 	ConnectType string
@@ -38,6 +42,10 @@ type InstanceDeviceProxyConfig struct {
 	// Nat enables NAT mode for the proxy.
 	Nat bool
 }
+
+// EphemeralPortRange is the range a port with no host side is published in,
+// the Linux ip_local_port_range default, as docker uses.
+var EphemeralPortRange = [2]uint32{32768, 60999}
 
 // InstanceDeviceDiskConfig configures a disk device (volume or bind mount).
 type InstanceDeviceDiskConfig struct {
@@ -193,8 +201,12 @@ func proxyEndpoint(addr string, port uint32) string {
 	return fmt.Sprintf("%s:%d", addr, port)
 }
 
-func (d *InstanceDevice) toProxyDevice() (map[string]string, error) { //nolint:unparam // signature matches the other toXDevice methods dispatched from ToIncusDevice
+func (d *InstanceDevice) toProxyDevice() (map[string]string, error) {
 	cfg := d.Config.Proxy
+
+	if cfg.ListenPort == 0 {
+		return nil, fmt.Errorf("proxy device %q has no host port claimed", d.Name)
+	}
 
 	device := map[string]string{
 		"type":    "proxy",

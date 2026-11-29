@@ -143,6 +143,15 @@ $ incus-compose port web 80
 0.0.0.0:8080
 ```
 
+A port published with no host side, `"8888"`, answers with the host port
+incus-compose picked for it (see
+[Ephemeral host ports](/compose-compatibility/differences#ephemeral-host-ports)):
+
+```bash
+$ incus-compose port hello 8888
+0.0.0.0:49153
+```
+
 Unlike `docker compose port`, a stopped instance answers too: the binding is a
 device on the instance, not something the running process holds. A port that is
 not published is an error naming the ports the instance does have.

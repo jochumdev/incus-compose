@@ -223,6 +223,10 @@ type GlobalClient struct {
 	ovnOnce      sync.Once
 	ovnSupported bool
 
+	// ports is shared by every project of the process: their instances are
+	// created in parallel, and two of them must not be handed one host port.
+	ports portClaims
+
 	// hooksMu guards the three hooks below: every project client built stacks
 	// its own debug hooks on them, and workers build project clients
 	// concurrently.

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lxc/incus-compose/client"
 	"github.com/lxc/incus-compose/internal/testlib"
 	"github.com/lxc/incus-compose/shared"
 )
@@ -195,5 +198,102 @@ func TestE2EPortForward(t *testing.T) {
 			assert.Equal(t, "incus", filepath.Base(execPath))
 			assert.Equal(t, tt.want, cmdLine)
 		})
+	}
+}
+
+// TestE2EPortEphemeral publishes ports with no host side, and one with a host
+// range, and checks each lands on a port of its range that a second `up`
+// leaves alone.
+func TestE2EPortEphemeral(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `services:
+  web:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    ports:
+      - "8888"
+      - "3000-3001"
+      - "19000-19002:81"
+
+  replica:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    deploy:
+      replicas: 2
+    ports:
+      - "8888"
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	port := func(args ...string) uint64 {
+		t.Helper()
+		stdout, err := testlib.RunCompose(ctx, t, pn, "", nil, append([]string{"-f", compose, "port"}, args...)...)
+		require.NoError(t, err)
+
+		host, p, err := net.SplitHostPort(strings.TrimSpace(stdout))
+		require.NoError(t, err)
+		assert.Equal(t, "0.0.0.0", host)
+
+		n, err := strconv.ParseUint(p, 10, 16)
+		require.NoError(t, err)
+		return n
+	}
+
+	queries := [][]string{
+		{"web", "8888"},
+		{"web", "3000"},
+		{"web", "3001"},
+		{"web", "81"},
+		{"--index", "0", "replica", "8888"},
+		{"--index", "1", "replica", "8888"},
+	}
+
+	ports := make([]uint64, len(queries))
+	for i, q := range queries {
+		ports[i] = port(q...)
+	}
+
+	for i, p := range ports {
+		if queries[i][1] == "81" {
+			assert.True(t, p >= 19000 && p <= 19002, "81 is published inside its range, got %d", p)
+			continue
+		}
+
+		assert.True(t, p >= 32768 && p <= 60999, "%v is published on an ephemeral port, got %d", queries[i], p)
+	}
+
+	assert.NotEqual(t, ports[4], ports[5], "two replicas get two ports")
+
+	c := projectClient(ctx, t, pn)
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	inst, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	again, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, inst.CreatedAt, again.CreatedAt, "a second up must not recreate")
+	assert.Equal(t, inst.Config[client.ConfigHashKey], again.Config[client.ConfigHashKey])
+
+	for i, q := range queries {
+		assert.Equal(t, ports[i], port(q...), "a second up keeps the port of %v", q)
 	}
 }

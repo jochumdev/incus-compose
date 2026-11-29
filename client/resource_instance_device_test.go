@@ -145,23 +145,6 @@ func TestProxyDevices(t *testing.T) {
 				},
 			},
 		},
-		{
-			Name: "proxy_port_zero",
-			Device: InstanceDevice{
-				Name: "proxy-0",
-				Config: InstanceDeviceConfig{
-					DeviceType: InstanceDeviceTypeProxy,
-					Proxy: InstanceDeviceProxyConfig{
-						ListenType:  "tcp",
-						ListenAddr:  "0.0.0.0",
-						ListenPort:  0,
-						ConnectType: "tcp",
-						ConnectAddr: "127.0.0.1",
-						ConnectPort: 0,
-					},
-				},
-			},
-		},
 	}
 
 	for _, tc := range testCases {
@@ -325,6 +308,28 @@ func TestDeviceErrors(t *testing.T) {
 		}
 		_, _, err := device.ToIncusDevice()
 		require.Error(t, err)
+	})
+
+	// Port 0 is a port nobody claimed; Incus would take it and bind a port
+	// it never reports.
+	t.Run("proxy_unclaimed_port", func(t *testing.T) {
+		t.Parallel()
+		device := InstanceDevice{
+			Name: "proxy-tcp-auto-80",
+			Config: InstanceDeviceConfig{
+				DeviceType: InstanceDeviceTypeProxy,
+				Proxy: InstanceDeviceProxyConfig{
+					ListenType:  "tcp",
+					ListenAddr:  "0.0.0.0",
+					ListenRange: EphemeralPortRange,
+					ConnectType: "tcp",
+					ConnectAddr: "127.0.0.1",
+					ConnectPort: 80,
+				},
+			},
+		}
+		_, _, err := device.ToIncusDevice()
+		require.ErrorContains(t, err, "proxy-tcp-auto-80")
 	})
 
 	t.Run("unknown_no_extra", func(t *testing.T) {

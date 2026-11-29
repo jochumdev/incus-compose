@@ -1065,15 +1065,39 @@ func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, ser
 			connectAddr = "127.0.0.1"
 		}
 
-		lPort, err := strconv.ParseUint(port.Published, 10, 32)
-		if err != nil {
-			errs = errors.Join(errs, fmt.Errorf("bad publishing port %q must be a number: %w", port.Published, err))
-			continue
-		}
-
 		proto := port.Protocol
 		if proto == "" {
 			proto = "tcp"
+		}
+
+		// No host port, or a range of them: one is claimed when the instance
+		// is created, under a name that does not carry it. Port 0 too, which
+		// Incus would bind to a port it never reports.
+		name := fmt.Sprintf("proxy-%s-auto-%d", proto, port.Target)
+		var lPort uint64
+		var listenRange [2]uint32
+		first, last, isRange := strings.Cut(port.Published, "-")
+		switch {
+		case port.Published == "" || port.Published == "0":
+			listenRange = client.EphemeralPortRange
+		case isRange:
+			lo, loErr := strconv.ParseUint(first, 10, 16)
+			hi, hiErr := strconv.ParseUint(last, 10, 16)
+			if loErr != nil || hiErr != nil || lo == 0 || lo >= hi {
+				errs = errors.Join(errs, fmt.Errorf("bad publishing port range %q: must be two ports, the lower first", port.Published))
+				continue
+			}
+
+			listenRange = [2]uint32{uint32(lo), uint32(hi)}
+		default:
+			var err error
+			lPort, err = strconv.ParseUint(port.Published, 10, 32)
+			if err != nil {
+				errs = errors.Join(errs, fmt.Errorf("bad publishing port %q must be a number: %w", port.Published, err))
+				continue
+			}
+
+			name = fmt.Sprintf("proxy-%s-%d", proto, lPort)
 		}
 
 		listenIP := port.HostIP
@@ -1082,13 +1106,14 @@ func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, ser
 		}
 
 		devices = append(devices, client.InstanceDevice{
-			Name: fmt.Sprintf("proxy-%s-%d", proto, lPort),
+			Name: name,
 			Config: client.InstanceDeviceConfig{
 				DeviceType: client.InstanceDeviceTypeProxy,
 				Proxy: client.InstanceDeviceProxyConfig{
 					ListenType:  proto,
 					ListenAddr:  listenIP,
 					ListenPort:  uint32(lPort),
+					ListenRange: listenRange,
 					ConnectType: proto,
 					ConnectAddr: connectAddr,
 					ConnectPort: port.Target,

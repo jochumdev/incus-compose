@@ -793,6 +793,21 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 		return err
 	}
 
+	// Not Incus's listen port 0: forkproxy binds a kernel-chosen port but Incus
+	// records it nowhere, and a NAT proxy cannot use it at all.
+	for i := range r.Config.Devices {
+		proxy := &r.Config.Devices[i].Config.Proxy
+		if r.Config.Devices[i].Config.DeviceType != InstanceDeviceTypeProxy || proxy.ListenPort != 0 {
+			continue
+		}
+
+		proxy.ListenPort, err = r.client.globalClient.ClaimPort(ctx, proxy.ListenType, proxy.ListenRange,
+			fmt.Sprintf("%s/%s/%d", r.incusName, proxy.ListenType, proxy.ConnectPort))
+		if err != nil {
+			return fmt.Errorf("device %q: %w", r.Config.Devices[i].Name, err)
+		}
+	}
+
 	// Build devices map after volumes are resolved.
 	devices, err := r.buildDevices()
 	if err != nil {

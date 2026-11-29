@@ -2290,6 +2290,62 @@ func TestInstanceProxyDevices(t *testing.T) {
 		require.Error(t, err)
 	})
 
+	t.Run("no host port is claimed at create", func(t *testing.T) {
+		t.Parallel()
+		service := types.ServiceConfig{Name: "web", WorkloadSpec: types.WorkloadSpec{
+			Ports: []types.ServicePortConfig{
+				{Target: 80},
+				{HostIP: "127.0.0.1", Target: 81, Protocol: "udp"},
+				{Published: "0", Target: 82},
+			},
+		}}
+
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		require.NoError(t, err)
+		require.Len(t, devices, 3)
+		assert.Equal(t, "proxy-tcp-auto-80", devices[0].Name)
+		proxy := devices[0].Config.Proxy
+		assert.Equal(t, "0.0.0.0", proxy.ListenAddr)
+		assert.Equal(t, uint32(0), proxy.ListenPort)
+		assert.Equal(t, client.EphemeralPortRange, proxy.ListenRange)
+		assert.Equal(t, uint32(80), proxy.ConnectPort)
+
+		assert.Equal(t, "proxy-udp-auto-81", devices[1].Name)
+		assert.Equal(t, "127.0.0.1", devices[1].Config.Proxy.ListenAddr, "the host IP is kept")
+
+		assert.Equal(t, "proxy-tcp-auto-82", devices[2].Name, "port 0 is claimed like no port")
+		assert.Equal(t, client.EphemeralPortRange, devices[2].Config.Proxy.ListenRange)
+	})
+
+	t.Run("a host port range is claimed from", func(t *testing.T) {
+		t.Parallel()
+		service := types.ServiceConfig{Name: "web", WorkloadSpec: types.WorkloadSpec{
+			Ports: []types.ServicePortConfig{
+				{Published: "8000-8010", Target: 80},
+			},
+		}}
+
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		require.NoError(t, err)
+		require.Len(t, devices, 1)
+		assert.Equal(t, "proxy-tcp-auto-80", devices[0].Name)
+		assert.Equal(t, uint32(0), devices[0].Config.Proxy.ListenPort)
+		assert.Equal(t, [2]uint32{8000, 8010}, devices[0].Config.Proxy.ListenRange)
+	})
+
+	t.Run("bad host port range", func(t *testing.T) {
+		t.Parallel()
+		for _, published := range []string{"9000-8000", "8000-8000", "0-10", "8000-70000", "a-b"} {
+			service := types.ServiceConfig{Name: "web", WorkloadSpec: types.WorkloadSpec{
+				Ports: []types.ServicePortConfig{
+					{Published: published, Target: 80},
+				},
+			}}
+			_, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+			require.ErrorContains(t, err, published)
+		}
+	})
+
 	t.Run("no ports", func(t *testing.T) {
 		t.Parallel()
 		service := types.ServiceConfig{Name: "web"}

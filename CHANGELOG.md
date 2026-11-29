@@ -22,6 +22,13 @@ form.
   [Up and Down](https://incus-compose.org/cli-reference/up-and-down#image-override).
   (by @tallica)
 
+### Fixed
+
+- A port with only a container side (`"8888"`, `"3000-3005"`, `target:` alone)
+  or a host range for one container port (`"8000-8010:80"`) is published on a
+  free host port, as docker does, instead of failing every command; `port`
+  prints which one. (by @tallica)
+
 ## [v1.4.2] - 2026-11-22
 
 ### Added
