@@ -22,6 +22,12 @@ form.
   [Up and Down](https://incus-compose.org/cli-reference/up-and-down#image-override).
   (by @tallica)
 
+### Fixed
+
+- `build` and `up --build` use a `Containerfile` when the build context has no
+  `Dockerfile`, as podman does, instead of failing; a `Dockerfile` still wins
+  when both exist. (by @tallica, #293)
+
 ## [v1.4.2] - 2026-11-22
 
 ### Added
