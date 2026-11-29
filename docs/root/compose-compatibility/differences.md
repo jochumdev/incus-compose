@@ -158,11 +158,12 @@ prints which one.
 
 Incus cannot pick the port itself, so incus-compose picks it when it creates the
 instance, skipping the ports of every proxy device the certificate can see. The
-port is kept on the instance's proxy device: re-running `up` leaves it alone,
-and only a recreated instance gets a new one. A host process outside Incus
-holding the port is not seen until the instance starts; the start then moves the
-device to another free port, with a warning naming both. With `nat: true` the
-clash goes unnoticed, as the DNAT rule shadows the host process.
+port is kept on the instance's proxy device: re-running `up` leaves it alone. A
+recreated instance has its port picked again; it usually gets the same one back,
+but not always. A host process outside Incus holding the port is not seen until
+the instance starts; the start then moves the device to another free port, with
+a warning naming both. With `nat: true` the clash goes unnoticed, as the DNAT
+rule shadows the host process.
 
 ## Network Naming
 
