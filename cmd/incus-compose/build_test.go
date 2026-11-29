@@ -1,10 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -318,4 +322,91 @@ func TestBuildCommandReportsMissingBuilder(t *testing.T) {
 		"-f", compose, "build", "--builder", "ic-unknown-builder")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no container builder")
+}
+
+func TestBuildCommandInterrupt(t *testing.T) {
+	testlib.SkipE2E(t)
+	testlib.SkipLocal(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("Skipping: os.Interrupt cannot be sent on Windows")
+	}
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		rm         string
+		interrupts int
+	}{
+		// The first interrupt cancels the build, and the cleanup runs.
+		"cleans up": {rm: ":", interrupts: 1},
+		// A cleanup stuck on its daemon does not trap the user: the second
+		// interrupt kills the process long before buildCleanupTimeout.
+		"second interrupt exits": {rm: "exec sleep 20", interrupts: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			pn := t.Name()
+			dir := testlib.WriteTempFiles(t, map[string]string{
+				"compose.yaml": `services:
+  app:
+    build:
+      context: .
+      no_cache: true
+`,
+				"Dockerfile": "FROM docker.io/alpine:latest\n",
+			})
+			compose := filepath.Join(dir, "compose.yaml")
+			logPath := filepath.Join(dir, "calls.log")
+
+			// A remote podman whose export hangs, so the interrupt lands while
+			// both the export container and the build image exist.
+			podman := filepath.Join(dir, "podman")
+			script := fmt.Sprintf(`#!/bin/sh
+echo "$*" >> %q
+case "$1" in
+info) echo true ;;
+create) echo cid ;;
+export) exec sleep 60 ;;
+rm) %s ;;
+esac
+`, logPath, tc.rm)
+			err := os.WriteFile(podman, []byte(script), 0o755)
+			require.NoError(t, err)
+
+			testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+			cmd := exec.CommandContext(ctx, testlib.ComposeBin(t), testlib.Args(pn, "-f", compose, "build", "--builder", podman)...)
+			err = cmd.Start()
+			require.NoError(t, err)
+
+			waitForCall := func(call string) {
+				require.Eventually(t, func() bool {
+					data, _ := os.ReadFile(logPath)
+					return strings.Contains(string(data), call)
+				}, time.Minute, 50*time.Millisecond)
+			}
+
+			waitForCall("export ")
+			err = cmd.Process.Signal(os.Interrupt)
+			require.NoError(t, err)
+			waitForCall("rm cid")
+
+			start := time.Now()
+			if tc.interrupts > 1 {
+				err = cmd.Process.Signal(os.Interrupt)
+				require.NoError(t, err)
+			}
+			require.Error(t, cmd.Wait())
+
+			data, err := os.ReadFile(logPath)
+			require.NoError(t, err)
+			if tc.interrupts > 1 {
+				assert.Less(t, time.Since(start), 10*time.Second)
+				assert.False(t, cmd.ProcessState.Exited(), "killed by the signal")
+				return
+			}
+			assert.Contains(t, string(data), "rmi ic-compose-build-")
+		})
+	}
 }

@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"os/signal"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/avast/retry-go/v5"
@@ -1097,7 +1100,17 @@ func (r *Image) buildImage(ctx context.Context, c *Client, args Options) error {
 		return ErrCreate.WithText("no container builder").Wrap(err)
 	}
 
-	artifacts, err := builder(ctx, r.client, &buildCfg, r.incusName, r.arch, c.Global().Stdout(), c.Global().Stderr())
+	// Builders remove their temporary image and container in deferred calls,
+	// and Go's default SIGINT handling exits before any of them run. Catching
+	// the signal for the build turns Ctrl-C into a cancel so they still do.
+	// Only the build: the client keeps the uncanceled context for its Incus
+	// calls, and attached up runs down on it after Ctrl-C.
+	buildCtx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	// Once the first signal has canceled the build, a second one kills the
+	// process as before, in case the cleanup hangs on a daemon.
+	context.AfterFunc(buildCtx, stopSignals)
+	artifacts, err := builder(buildCtx, r.client, &buildCfg, r.incusName, r.arch, c.Global().Stdout(), c.Global().Stderr())
+	stopSignals()
 	if err != nil {
 		return ErrCreate.WithText("building container image").Wrap(err)
 	}

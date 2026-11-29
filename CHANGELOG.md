@@ -28,6 +28,9 @@ form.
   longer fails with `'--output' option is not supported in remote mode`.
   (by @tallica)
 
+- Pressing Ctrl-C during an image build no longer leaves the builder's
+  temporary image, or podman's export container, behind. (by @tallica)
+
 ## [v1.4.2] - 2026-11-22
 
 ### Added
