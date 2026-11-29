@@ -95,3 +95,20 @@ func TestClaimPortBadRange(t *testing.T) {
 		require.ErrorContains(t, err, "bad host port range", "%v", rng)
 	}
 }
+
+func TestClaimPortSkipsAMarkedPort(t *testing.T) {
+	t.Parallel()
+
+	// Loaded already, so ClaimPort asks Incus nothing; only the mark holds
+	// the port, as for a taker the earlier listing did not show.
+	gc := &GlobalClient{}
+	gc.ports.loaded = true
+	gc.markPortUsed("tcp", 40000)
+
+	_, err := gc.ClaimPort(t.Context(), "tcp", [2]uint32{40000, 40000}, "web-1/proxy-tcp-auto-80")
+	require.ErrorContains(t, err, "no free tcp host port in 40000-40000")
+
+	port, err := gc.ClaimPort(t.Context(), "udp", [2]uint32{40000, 40000}, "web-1/proxy-udp-auto-80")
+	require.NoError(t, err)
+	assert.Equal(t, uint32(40000), port)
+}

@@ -772,3 +772,70 @@ func TestIsIdmapRace(t *testing.T) {
 	assert.True(t, isIdmapRace(errors.New(`starting an instance: Failed to start device "incus-compose-tools": Failed mounting volume: Failed shifting custom storage volume "vol-incus-compose-tools" on storage pool "local": Idmaps of container "web-2-pre-start-0" and storage volume "vol-incus-compose-tools" are not identical`)))
 	assert.True(t, isIdmapRace(errors.New("Idmaps of container and storage volume are not identical")))
 }
+
+func TestClashedProxyDevice(t *testing.T) {
+	t.Parallel()
+
+	// The messages are what incusd returned on a start whose proxy listen was
+	// taken; the IPv6 one names 0.0.0.0 after the bracketed address.
+	tcp := "Error occurred when starting proxy device: Error: Failed to listen on 0.0.0.0:40000: listen tcp 0.0.0.0:40000: bind: address already in use"
+	ipv6 := "Error occurred when starting proxy device: Error: Failed to listen on [::]:40000: listen tcp 0.0.0.0:40000: bind: address already in use"
+	udp := "Error occurred when starting proxy device: Error: listen udp 0.0.0.0:40000: bind: address already in use"
+
+	devices := map[string]map[string]string{
+		"proxy-tcp-auto-8888": {"type": "proxy", "listen": "tcp:0.0.0.0:40000", "connect": "tcp:127.0.0.1:8888"},
+		"proxy-tcp-auto-80":   {"type": "proxy", "listen": "tcp:0.0.0.0:40001", "connect": "tcp:127.0.0.1:80"},
+		"proxy-udp-auto-53":   {"type": "proxy", "listen": "udp:0.0.0.0:40000", "connect": "udp:127.0.0.1:53"},
+		"eth0":                {"type": "nic", "network": "default"},
+	}
+
+	tests := []struct {
+		name    string
+		err     string
+		devices map[string]map[string]string
+		want    string
+	}{
+		{name: "tcp", err: tcp, devices: devices, want: "proxy-tcp-auto-8888"},
+		{
+			name: "ipv6 listen",
+			err:  ipv6,
+			devices: map[string]map[string]string{
+				"proxy-tcp-auto-8888": {"type": "proxy", "listen": "tcp:[::]:40000", "connect": "tcp:127.0.0.1:8888"},
+			},
+			want: "proxy-tcp-auto-8888",
+		},
+		{name: "udp", err: udp, devices: devices, want: "proxy-udp-auto-53"},
+		{
+			name: "fixed port",
+			err:  tcp,
+			devices: map[string]map[string]string{
+				"proxy-tcp-40000": {"type": "proxy", "listen": "tcp:0.0.0.0:40000", "connect": "tcp:127.0.0.1:8888"},
+			},
+		},
+		{
+			name: "nat proxy",
+			err:  tcp,
+			devices: map[string]map[string]string{
+				"proxy-tcp-auto-8888": {"type": "proxy", "listen": "tcp:0.0.0.0:40000", "connect": "tcp:10.0.0.2:8888", "nat": "true"},
+			},
+		},
+		{
+			name: "another port",
+			err:  tcp,
+			devices: map[string]map[string]string{
+				"proxy-tcp-auto-80": {"type": "proxy", "listen": "tcp:0.0.0.0:4000", "connect": "tcp:127.0.0.1:80"},
+			},
+		},
+		{name: "unrelated error", err: "Failed to start device \"eth0\": no such network", devices: devices},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := clashedProxyDevice(errors.New(tt.err), tt.devices)
+			assert.Equal(t, tt.want != "", ok)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

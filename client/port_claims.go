@@ -46,7 +46,10 @@ func (c *GlobalClient) ClaimPort(ctx context.Context, proto string, rng [2]uint3
 			return 0, fmt.Errorf("listing used host ports: %w", err)
 		}
 
-		c.ports.used = make(map[string]struct{})
+		if c.ports.used == nil {
+			c.ports.used = make(map[string]struct{})
+		}
+
 		for _, inst := range instances {
 			for _, device := range inst.ExpandedDevices {
 				if device["type"] == InstanceDeviceTypeProxy {
@@ -66,6 +69,19 @@ func (c *GlobalClient) ClaimPort(ctx context.Context, proto string, rng [2]uint3
 	c.ports.used[fmt.Sprintf("%s/%d", proto, port)] = struct{}{}
 
 	return port, nil
+}
+
+// markPortUsed records a port found taken at start, so no later claim of this
+// process returns it, even when the listing ClaimPort loads did not show it.
+func (c *GlobalClient) markPortUsed(proto string, port uint32) {
+	c.ports.mu.Lock()
+	defer c.ports.mu.Unlock()
+
+	if c.ports.used == nil {
+		c.ports.used = make(map[string]struct{})
+	}
+
+	c.ports.used[fmt.Sprintf("%s/%d", proto, port)] = struct{}{}
 }
 
 // addUsedPorts records the ports of a proxy listen address such as

@@ -242,3 +242,15 @@ func (c *Connection) PatchInstanceConfig(ctx context.Context, project string, na
 
 	return err
 }
+
+// PatchInstanceDevices replaces the named devices of an instance whole,
+// leaving its other devices and its config alone.
+func (c *Connection) PatchInstanceDevices(ctx context.Context, project string, name string, devices map[string]map[string]string) error {
+	patch := struct {
+		Devices map[string]map[string]string `json:"devices"`
+	}{Devices: devices}
+
+	_, _, err := c.do(ctx, project, http.MethodPatch, incusInstancePath(name), nil, patch, "")
+
+	return err
+}

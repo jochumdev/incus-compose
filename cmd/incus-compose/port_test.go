@@ -297,3 +297,80 @@ func TestE2EPortEphemeral(t *testing.T) {
 		assert.Equal(t, ports[i], port(q...), "a second up keeps the port of %v", q)
 	}
 }
+
+// TestE2EPortEphemeralClash takes a stopped instance's claimed host port with
+// another project's fixed one, and checks its start moves to another port.
+func TestE2EPortEphemeralClash(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+	blocker := pn + "Blocker"
+
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `services:
+  web:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    ports:
+      - "8888"
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	port := func() string {
+		t.Helper()
+		stdout, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "port", "web", "8888")
+		require.NoError(t, err)
+
+		_, p, err := net.SplitHostPort(strings.TrimSpace(stdout))
+		require.NoError(t, err)
+		return p
+	}
+
+	taken := port()
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "stop")
+	require.NoError(t, err)
+
+	blockerDir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `services:
+  blocker:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    ports:
+      - "` + taken + `:80"
+`,
+	})
+	blockerCompose := filepath.Join(blockerDir, "compose.yaml")
+
+	testlib.CleanupCompose(t, blocker, "-f", blockerCompose, "down", "--project")
+
+	_, err = testlib.RunCompose(ctx, t, blocker, "", nil, "-f", blockerCompose, "up", "--detach")
+	require.NoError(t, err)
+
+	_, stderr, err := testlib.RunComposeStderr(ctx, t, pn, "", nil, "-f", compose, "start")
+	require.NoError(t, err)
+
+	moved := port()
+	assert.NotEqual(t, taken, moved, "the start moves off the taken port")
+	assert.Contains(t, stderr, "A published host port is taken")
+	assert.Contains(t, stderr, "taken="+taken)
+	assert.Contains(t, stderr, "port="+moved)
+
+	c := projectClient(ctx, t, pn)
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	inst, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "Running", inst.Status)
+}
