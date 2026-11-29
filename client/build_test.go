@@ -3,12 +3,15 @@ package client
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,6 +230,13 @@ func TestBuildArgs_Podman(t *testing.T) {
 	require.Contains(t, args, "docker")
 	require.Contains(t, args, "type=tar,dest=/tmp/out.tar")
 	require.NotContains(t, args, "buildx")
+}
+
+func TestBuildArgs_PodmanRemote(t *testing.T) {
+	t.Parallel()
+	args := buildArgs(true, &BuildConfig{Context: "/path/to/ctx"}, "ic-compose-build-test", "")
+	require.NotContains(t, args, "--output")
+	require.Equal(t, "/path/to/ctx", args[len(args)-1])
 }
 
 func TestBuildConfigWithInlineDockerfile(t *testing.T) {
@@ -567,4 +577,109 @@ func TestSelectContainerBuilder_Nix2Container(t *testing.T) {
 	builder, err := detectBuilder(cfg, "")
 	require.NoError(t, err)
 	require.NotNil(t, builder)
+}
+
+// fakePodman writes a podman stand-in that logs each invocation, one line per
+// call. info and export are the shell bodies for those subcommands.
+func fakePodman(t *testing.T, info, export string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "calls.log")
+	script := fmt.Sprintf(`#!/bin/sh
+echo "$*" >> %q
+case "$1" in
+info) %s ;;
+create) echo cid ;;
+export) %s ;;
+inspect) echo '[{"Config":{"Cmd":["sh"]}}]' ;;
+esac
+`, logPath, info, export)
+	path := filepath.Join(dir, "podman")
+	err := os.WriteFile(path, []byte(script), 0o755)
+	require.NoError(t, err)
+	return path, logPath
+}
+
+func podmanCalls(t *testing.T, logPath string) []string {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
+}
+
+func callIndex(calls []string, prefix string) int {
+	return slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, prefix) })
+}
+
+func TestDockerBuilder_PodmanRemoteExports(t *testing.T) {
+	t.Parallel()
+	// export tars one file named after the container id it was handed, so
+	// the rootfs the builder returns proves both the path and the id.
+	podman, logPath := fakePodman(t, "echo true", `d=$(mktemp -d); : > "$d/$4"; COPYFILE_DISABLE=1 tar -cf "$3" -C "$d" "$4"`)
+	client := &Client{logger: slog.Default()}
+
+	artifacts, err := dockerBuilder(podman)(t.Context(), client, &BuildConfig{Context: t.TempDir()}, "img", "x86_64", io.Discard, io.Discard)
+	require.NoError(t, err)
+	hdr, err := tar.NewReader(artifacts.Rootfs).Next()
+	require.NoError(t, err)
+	require.NoError(t, artifacts.Rootfs.Close())
+	require.Equal(t, "cid", hdr.Name)
+
+	calls := podmanCalls(t, logPath)
+	build := calls[callIndex(calls, "build ")]
+	require.NotContains(t, build, "--output")
+	require.Positive(t, callIndex(calls, "create ic-compose-build-"))
+	require.Positive(t, callIndex(calls, "export --output "))
+	require.Less(t, callIndex(calls, "rm cid"), callIndex(calls, "rmi "))
+}
+
+func TestDockerBuilder_PodmanLocalUsesOutput(t *testing.T) {
+	t.Parallel()
+	for name, info := range map[string]string{
+		"local":                           "echo false",
+		"probe failed":                    "exit 1",
+		"probe printed true, then failed": "echo true; exit 1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			podman, logPath := fakePodman(t, info, "exit 1")
+			client := &Client{logger: slog.Default()}
+
+			artifacts, err := dockerBuilder(podman)(t.Context(), client, &BuildConfig{Context: t.TempDir()}, "img", "x86_64", io.Discard, io.Discard)
+			require.NoError(t, err)
+			require.NoError(t, artifacts.Rootfs.Close())
+
+			calls := podmanCalls(t, logPath)
+			require.Contains(t, calls[callIndex(calls, "build ")], "--output type=tar,dest=")
+			require.Equal(t, -1, callIndex(calls, "create "))
+		})
+	}
+}
+
+func TestDockerBuilder_PodmanRemoteCanceledCleansUp(t *testing.T) {
+	t.Parallel()
+	// exec, so canceling kills the sleep itself and nothing holds the
+	// output pipes open.
+	podman, logPath := fakePodman(t, "echo true", "exec sleep 10")
+	client := &Client{logger: slog.Default()}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() {
+		for {
+			data, _ := os.ReadFile(logPath)
+			if strings.Contains(string(data), "export ") {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	_, err := dockerBuilder(podman)(ctx, client, &BuildConfig{Context: t.TempDir()}, "img", "x86_64", io.Discard, io.Discard)
+	require.ErrorContains(t, err, "exporting rootfs")
+
+	calls := podmanCalls(t, logPath)
+	require.Positive(t, callIndex(calls, "rm cid"))
+	require.Positive(t, callIndex(calls, "rmi "))
 }

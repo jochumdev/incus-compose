@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+// buildCleanupTimeout bounds removing the build's image and export container.
+// The cleanup outlives a canceled build, or they are left behind, but must not
+// hang on a builder daemon that stopped answering.
+const buildCleanupTimeout = 30 * time.Second
+
 func dockerBuilder(builder string) builderFunc {
 	isBuildah := strings.HasSuffix(builder, "buildah")
 	isPodman := strings.HasSuffix(builder, "podman")
@@ -37,7 +42,27 @@ func dockerBuilder(builder string) builderFunc {
 		}
 		defer cleanup()
 
-		args := buildArgs(isEnginePodman, buildCfg, tmpTag, rootfsPath)
+		// A remote podman (the client on macOS, or any CONTAINER_HOST)
+		// rejects --output, so the rootfs is exported from a container of the
+		// built image instead. A failed probe keeps the local path, which
+		// worked before the probe existed; a remote podman that cannot answer
+		// would not build either way.
+		remote := false
+		if isPodman {
+			info := exec.CommandContext(ctx, builder, "info", "--format", "{{.Host.ServiceIsRemote}}") //nolint:gosec
+			out, err := info.Output()
+			if err != nil {
+				c.LogDebug("Probing podman for remote mode failed, assuming local", "error", err)
+			} else {
+				remote = strings.TrimSpace(string(out)) == "true"
+			}
+		}
+
+		outputDest := rootfsPath
+		if remote {
+			outputDest = ""
+		}
+		args := buildArgs(isEnginePodman, buildCfg, tmpTag, outputDest)
 		c.LogDebug("Executing", "command", builder, "args", args)
 
 		cmd := exec.CommandContext(ctx, builder, args...) //nolint:gosec
@@ -54,11 +79,49 @@ func dockerBuilder(builder string) builderFunc {
 
 		defer func() {
 			c.LogDebug("Executing", "command", builder, "args", []string{"rmi", tmpTag})
-			rmi := exec.CommandContext(ctx, builder, "rmi", tmpTag) //nolint:gosec
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildCleanupTimeout)
+			defer cancel()
+			rmi := exec.CommandContext(cleanupCtx, builder, "rmi", tmpTag) //nolint:gosec
 			rmi.Stdout = stdout
 			rmi.Stderr = stderr
 			_ = rmi.Run()
 		}()
+
+		if remote {
+			// The command is never run; it only lets create accept an image
+			// without CMD or ENTRYPOINT.
+			create := exec.CommandContext(ctx, builder, "create", tmpTag, "true") //nolint:gosec
+			create.Stderr = stderr
+			c.LogDebug("Executing", "command", builder, "args", create.Args[1:])
+			out, err := create.Output()
+			if err != nil {
+				_ = os.Remove(rootfsPath)
+				return nil, fmt.Errorf("creating export container: %w", err)
+			}
+			containerID := strings.TrimSpace(string(out))
+
+			// Registered after rmi, so it runs first: the image cannot be
+			// removed while the container uses it.
+			defer func() {
+				c.LogDebug("Executing", "command", builder, "args", []string{"rm", containerID})
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildCleanupTimeout)
+				defer cancel()
+				rm := exec.CommandContext(cleanupCtx, builder, "rm", containerID) //nolint:gosec
+				rm.Stdout = stdout
+				rm.Stderr = stderr
+				_ = rm.Run()
+			}()
+
+			export := exec.CommandContext(ctx, builder, "export", "--output", rootfsPath, containerID) //nolint:gosec
+			export.Stdout = stdout
+			export.Stderr = stderr
+			c.LogDebug("Executing", "command", builder, "args", export.Args[1:])
+			err = export.Run()
+			if err != nil {
+				_ = os.Remove(rootfsPath)
+				return nil, fmt.Errorf("exporting rootfs: %w", err)
+			}
+		}
 
 		inspect := exec.CommandContext(ctx, builder, "inspect", tmpTag) //nolint:gosec
 		inspect.Stderr = stderr
@@ -181,7 +244,9 @@ func buildArgs(isPodman bool, cfg *BuildConfig, tmpTag, dest string) []string {
 	if isPodman {
 		args = append(args, "--format", "docker")
 	}
-	args = append(args, "--output", "type=tar,dest="+dest)
+	if dest != "" {
+		args = append(args, "--output", "type=tar,dest="+dest)
+	}
 	if !isPodman {
 		// buildx's --output alone only exports the tar; it does not load
 		// the image into the local docker store the way buildah/podman's

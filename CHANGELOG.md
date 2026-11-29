@@ -22,6 +22,12 @@ form.
   [Up and Down](https://incus-compose.org/cli-reference/up-and-down#image-override).
   (by @tallica)
 
+### Fixed
+
+- Building an image with podman on macOS, or with any other remote podman, no
+  longer fails with `'--output' option is not supported in remote mode`.
+  (by @tallica)
+
 ## [v1.4.2] - 2026-11-22
 
 ### Added
