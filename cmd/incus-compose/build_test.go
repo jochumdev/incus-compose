@@ -60,6 +60,31 @@ func TestBuildCommandWithBuildFixture(t *testing.T) {
 	require.NoError(t, client.RunAction(ctx, r, client.ActionEnsure))
 }
 
+func TestBuildCommandWithContainerfile(t *testing.T) {
+	testlib.SkipE2E(t)
+	testlib.SkipLocal(t)
+	skipIfNoBuilder(t)
+	t.Parallel()
+
+	ctx := t.Context()
+	pn := t.Name()
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"Containerfile": "FROM docker.io/alpine:latest\n",
+		"compose.yaml": `services:
+  app:
+    build:
+      context: .
+      no_cache: true
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "build")
+	require.NoError(t, err)
+}
+
 func TestBuildCommandWithServiceFilter(t *testing.T) {
 	testlib.SkipE2E(t)
 	testlib.SkipLocal(t)

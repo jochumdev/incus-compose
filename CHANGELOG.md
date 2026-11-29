@@ -31,6 +31,18 @@ form.
 - Pressing Ctrl-C during an image build no longer leaves the builder's
   temporary image, or podman's export container, behind. (by @tallica)
 
+- Containers on Incus before 7.6 with LXC older than 7.0 start again: the
+  `lxc.environment.hooks` line added to `raw.lxc` for them is now only set when
+  LXC supports it. On such hosts, instances created by an earlier version keep
+  the line and must be recreated with `up --recreate`, which also recreates
+  project-scoped sidecars. Delete the shared ones first, whichever exist:
+  `incus --project incus-compose delete --force ic-healthd ic-dns` (or the
+  project `--global-project` names). (by @tallica, #290)
+
+- `build` and `up --build` use a `Containerfile` when the build context has no
+  `Dockerfile`, as podman does, instead of failing; a `Dockerfile` still wins
+  when both exist. (by @tallica, #293)
+
 ## [v1.4.2] - 2026-11-22
 
 ### Added
