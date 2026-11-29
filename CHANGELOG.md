@@ -32,6 +32,10 @@ form.
   `incus --project incus-compose delete --force ic-healthd ic-dns` (or the
   project `--global-project` names). (by @tallica, #290)
 
+- `build` and `up --build` use a `Containerfile` when the build context has no
+  `Dockerfile`, as podman does, instead of failing; a `Dockerfile` still wins
+  when both exist. (by @tallica, #293)
+
 ## [v1.4.2] - 2026-11-22
 
 ### Added

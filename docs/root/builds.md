@@ -107,18 +107,18 @@ localhost/<project>-<service>
 
 ## Supported build options
 
-| Option              | Support                                                                                                                             |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `context`           | Build context directory. Relative paths are resolved by compose-go. Defaults to `.` when `x-incus-compose.builder` is set.          |
-| `dockerfile`        | Alternate Dockerfile or Containerfile path, resolved relative to `context` (absolute paths are used as given).                      |
-| `dockerfile_inline` | Inline Dockerfile content. incus-compose writes it to a temporary file before invoking the builder.                                 |
-| `args`              | Build arguments, passed as `--build-arg KEY=VALUE` (or environment variables for custom builders). Args without values are ignored. |
-| `no_cache`          | Passed as `--no-cache` to the builder; also skips the shared image cache for this build (see [Image Caching](#image-caching)).      |
-| `pull`              | Passed as `--pull`.                                                                                                                 |
-| `target`            | Multi-stage build target, passed as `--target`.                                                                                     |
-| `platforms`         | A single platform is supported. Multiple platforms are rejected.                                                                    |
-| service `platform`  | Used as the build platform when `build.platforms` is not set.                                                                       |
-| `x-incus-compose`   | Custom builder configuration (`builder` and `args`); see [Custom Builders and nix2container](#custom-builders-and-nix2container).   |
+| Option              | Support                                                                                                                                                                                                                                                                                         |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`           | Build context directory. Relative paths are resolved by compose-go. Defaults to `.` when `x-incus-compose.builder` is set.                                                                                                                                                                      |
+| `dockerfile`        | Alternate Dockerfile or Containerfile path, resolved relative to `context` (absolute paths are used as given). Defaults to `Dockerfile`; when the context has no `Dockerfile` but has a `Containerfile`, the `Containerfile` is used. This applies to an explicit `dockerfile: Dockerfile` too. |
+| `dockerfile_inline` | Inline Dockerfile content. incus-compose writes it to a temporary file before invoking the builder.                                                                                                                                                                                             |
+| `args`              | Build arguments, passed as `--build-arg KEY=VALUE` (or environment variables for custom builders). Args without values are ignored.                                                                                                                                                             |
+| `no_cache`          | Passed as `--no-cache` to the builder; also skips the shared image cache for this build (see [Image Caching](#image-caching)).                                                                                                                                                                  |
+| `pull`              | Passed as `--pull`.                                                                                                                                                                                                                                                                             |
+| `target`            | Multi-stage build target, passed as `--target`.                                                                                                                                                                                                                                                 |
+| `platforms`         | A single platform is supported. Multiple platforms are rejected.                                                                                                                                                                                                                                |
+| service `platform`  | Used as the build platform when `build.platforms` is not set.                                                                                                                                                                                                                                   |
+| `x-incus-compose`   | Custom builder configuration (`builder` and `args`); see [Custom Builders and nix2container](#custom-builders-and-nix2container).                                                                                                                                                               |
 
 ## Custom Builders and nix2container
 
