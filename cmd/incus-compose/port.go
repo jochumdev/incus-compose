@@ -83,6 +83,34 @@ func proxyPorts(devices map[string]map[string]string) []string {
 	return ports
 }
 
+// psPorts lists every proxy device the way docker shows a published port,
+// "0.0.0.0:49153->8888/tcp", in device name order.
+func psPorts(devices map[string]map[string]string) []string {
+	ports := []string{}
+
+	for _, name := range slices.Sorted(maps.Keys(devices)) {
+		device := devices[name]
+		if device["type"] != client.InstanceDeviceTypeProxy {
+			continue
+		}
+
+		proto, connect, ok := splitProxyEndpoint(device["connect"])
+		if !ok {
+			continue
+		}
+
+		_, listen, ok := splitProxyEndpoint(device["listen"])
+		if !ok {
+			continue
+		}
+
+		_, port, _ := net.SplitHostPort(connect)
+		ports = append(ports, listen+"->"+port+"/"+proto)
+	}
+
+	return ports
+}
+
 // newPortCommand implements `incus-compose port` similar to `docker compose port`.
 func newPortCommand() *cli.Command {
 	return &cli.Command{

@@ -32,6 +32,9 @@ incus-compose ps [SERVICE...]
 The table marks an instance created from an older service config
 `(config changed)`; `--format json` carries `config_hash` and `config_changed`.
 
+The `PORTS` column (`ports` in JSON) lists published ports as
+`0.0.0.0:49153->8888/tcp`.
+
 ## config
 
 Validate and render compose file.

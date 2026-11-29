@@ -15,6 +15,8 @@ form.
 
 ### Added
 
+- `ps` shows published ports, in a `PORTS` column and a `ports` JSON field, as
+  `0.0.0.0:49153->8888/tcp`. (by @tallica)
 - An instance can run another image than its service while
   `user.incus-compose.image-override` is set; `up` no longer recreates it on the
   service's image, and recreates it on the override when the rest of the service

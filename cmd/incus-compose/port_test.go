@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -77,6 +78,16 @@ func TestPublishedPortNoDevices(t *testing.T) {
 
 func TestProxyPorts(t *testing.T) {
 	assert.Equal(t, []string{"80/tcp", "80/tcp", "443/udp", "666/tcp"}, proxyPorts(portDevices))
+}
+
+func TestPsPorts(t *testing.T) {
+	assert.Equal(t, []string{
+		"0.0.0.0:8080->80/tcp",
+		"0.0.0.0:8081->80/tcp",
+		"127.0.0.1:8443->443/udp",
+		"[fd42::1]:8666->666/tcp",
+	}, psPorts(portDevices))
+	assert.Empty(t, psPorts(nil))
 }
 
 // TestE2EPort asks for the host side of a plain and of a NAT proxy, then for a
@@ -296,6 +307,24 @@ func TestE2EPortEphemeral(t *testing.T) {
 	for i, q := range queries {
 		assert.Equal(t, ports[i], port(q...), "a second up keeps the port of %v", q)
 	}
+
+	stdout, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "ps", "--format", "json")
+	require.NoError(t, err)
+
+	var entries []struct {
+		IncusName string   `json:"incus_name"`
+		Ports     []string `json:"ports"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &entries))
+
+	var webPorts []string
+	for _, e := range entries {
+		if e.IncusName == "web-1" {
+			webPorts = e.Ports
+		}
+	}
+
+	assert.Contains(t, webPorts, "0.0.0.0:"+strconv.FormatUint(ports[0], 10)+"->8888/tcp", "ps shows the port `port` printed")
 }
 
 // TestE2EPortEphemeralClash takes a stopped instance's claimed host port with

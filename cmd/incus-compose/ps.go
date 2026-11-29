@@ -103,6 +103,7 @@ func newPsCommand() *cli.Command {
 				Image     string   `json:"image,omitempty"`
 				Status    string   `json:"status,omitempty"`
 				Addresses []string `json:"addresses,omitempty"`
+				Ports     []string `json:"ports,omitempty"`
 
 				ConfigHash    string `json:"config_hash,omitempty"`
 				ConfigChanged bool   `json:"config_changed,omitempty"`
@@ -169,6 +170,7 @@ func newPsCommand() *cli.Command {
 					entry.Image = inst.Config.Image
 					entry.ConfigHash = base.Config[client.ConfigHashKey]
 					entry.ConfigChanged = inst.ConfigChanged()
+					entry.Ports = psPorts(base.Devices)
 
 					// collect addresses
 					for _, nw := range state.Network {
@@ -204,6 +206,7 @@ func newPsCommand() *cli.Command {
 					Name    string
 					Status  string
 					Service string
+					Devices map[string]map[string]string
 				}
 				orphanMap := map[string]instMinimal{}
 
@@ -226,7 +229,7 @@ func newPsCommand() *cli.Command {
 						service = inst.Config[project.ServiceLabelKey]
 					}
 
-					orphanMap[name] = instMinimal{Name: name, Status: status, Service: service}
+					orphanMap[name] = instMinimal{Name: name, Status: status, Service: service, Devices: inst.Devices}
 				}
 
 				// Remove instances that are present in stack
@@ -254,6 +257,7 @@ func newPsCommand() *cli.Command {
 						Image:     "",
 						Status:    o.Status,
 						Addresses: []string{},
+						Ports:     psPorts(o.Devices),
 					}
 					if !cmd.Bool("services") {
 						addIfMatches(e)
@@ -298,7 +302,7 @@ func newPsCommand() *cli.Command {
 			switch cmd.String("format") {
 			case "table":
 				tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-				_, _ = fmt.Fprintln(tw, "NAME\tSERVICE\tINCUS_NAME\tIMAGE\tSTATUS\tADDRESSES")
+				_, _ = fmt.Fprintln(tw, "NAME\tSERVICE\tINCUS_NAME\tIMAGE\tSTATUS\tADDRESSES\tPORTS")
 				for _, e := range entries {
 					status := e.Status
 					if e.ConfigChanged {
@@ -312,13 +316,14 @@ func newPsCommand() *cli.Command {
 							addrs += ", " + a
 						}
 					}
-					_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+					_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 						e.Name,
 						e.Service,
 						e.IncusName,
 						e.Image,
 						status,
 						addrs,
+						strings.Join(e.Ports, ", "),
 					)
 				}
 				_ = tw.Flush()
