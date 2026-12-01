@@ -806,6 +806,19 @@ func TestClashedProxyDevice(t *testing.T) {
 		},
 		{name: "udp", err: udp, devices: devices, want: "proxy-udp-auto-53"},
 		{
+			name:    "udp empty host",
+			err:     "Error occurred when starting proxy device: Error: listen udp :40000: bind: address already in use",
+			devices: devices,
+			want:    "proxy-udp-auto-53",
+		},
+		{
+			name: "instance-bound proxy",
+			err:  tcp,
+			devices: map[string]map[string]string{
+				"proxy-tcp-auto-8888": {"type": "proxy", "bind": "instance", "listen": "tcp:0.0.0.0:40000", "connect": "tcp:127.0.0.1:8888"},
+			},
+		},
+		{
 			name: "fixed port",
 			err:  tcp,
 			devices: map[string]map[string]string{
