@@ -1038,14 +1038,15 @@ func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, ser
 	var errs error
 
 	var connectAddr string
+	usedNames := make(map[string]struct{}, len(devices)+len(service.Ports))
 	for _, dev := range devices {
+		usedNames[dev.Name] = struct{}{}
 		if dev.Config.DeviceType != client.InstanceDeviceTypeNic {
 			continue
 		}
 		if dev.Config.Extensions != nil {
-			if addr, ok := dev.Config.Extensions["ipv4.address"]; ok {
+			if addr, ok := dev.Config.Extensions["ipv4.address"]; ok && connectAddr == "" {
 				connectAddr, _, _ = strings.Cut(addr, "/")
-				break
 			}
 		}
 	}
@@ -1110,14 +1111,29 @@ func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, ser
 			listenRange = [2]uint32{uint32(lo), uint32(hi)}
 		default:
 			var err error
-			lPort, err = strconv.ParseUint(port.Published, 10, 32)
+			lPort, err = strconv.ParseUint(port.Published, 10, 16)
 			if err != nil {
 				errs = errors.Join(errs, fmt.Errorf("bad publishing port %q must be a number: %w", port.Published, err))
 				continue
 			}
 
-			name = fmt.Sprintf("proxy-%s-%d", proto, lPort)
+			if lPort == 0 {
+				listenRange = client.EphemeralPortRange
+			} else {
+				name = fmt.Sprintf("proxy-%s-%d", proto, lPort)
+			}
 		}
+
+		base := name
+		for suffix := 1; ; suffix++ {
+			_, exists := usedNames[name]
+			if !exists {
+				break
+			}
+
+			name = fmt.Sprintf("%s-%d", base, suffix)
+		}
+		usedNames[name] = struct{}{}
 
 		listenIP := port.HostIP
 		if listenIP == "" {

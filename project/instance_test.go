@@ -2357,13 +2357,15 @@ func TestInstanceProxyDevices(t *testing.T) {
 
 	t.Run("bad published port", func(t *testing.T) {
 		t.Parallel()
-		service := types.ServiceConfig{Name: "web", WorkloadSpec: types.WorkloadSpec{
-			Ports: []types.ServicePortConfig{
-				{Published: "not-a-port", Target: 80},
-			},
-		}}
-		_, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
-		require.Error(t, err)
+		for _, published := range []string{"not-a-port", "70000"} {
+			service := types.ServiceConfig{Name: "web", WorkloadSpec: types.WorkloadSpec{
+				Ports: []types.ServicePortConfig{
+					{Published: published, Target: 80},
+				},
+			}}
+			_, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+			require.Error(t, err, published)
+		}
 	})
 
 	t.Run("no host port is claimed at create", func(t *testing.T) {
@@ -2373,12 +2375,13 @@ func TestInstanceProxyDevices(t *testing.T) {
 				{Target: 80},
 				{HostIP: "127.0.0.1", Target: 81, Protocol: "udp"},
 				{Published: "0", Target: 82},
+				{Published: "00", Target: 83},
 			},
 		}}
 
 		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
 		require.NoError(t, err)
-		require.Len(t, devices, 3)
+		require.Len(t, devices, 4)
 		assert.Equal(t, "proxy-tcp-auto-80", devices[0].Name)
 		proxy := devices[0].Config.Proxy
 		assert.Equal(t, "0.0.0.0", proxy.ListenAddr)
@@ -2391,6 +2394,25 @@ func TestInstanceProxyDevices(t *testing.T) {
 
 		assert.Equal(t, "proxy-tcp-auto-82", devices[2].Name, "port 0 is claimed like no port")
 		assert.Equal(t, client.EphemeralPortRange, devices[2].Config.Proxy.ListenRange)
+
+		assert.Equal(t, "proxy-tcp-auto-83", devices[3].Name, "zero-padded 0 is claimed like no port")
+		assert.Equal(t, client.EphemeralPortRange, devices[3].Config.Proxy.ListenRange)
+	})
+
+	t.Run("duplicate target ports get distinct device names", func(t *testing.T) {
+		t.Parallel()
+		service := types.ServiceConfig{Name: "web", WorkloadSpec: types.WorkloadSpec{
+			Ports: []types.ServicePortConfig{
+				{HostIP: "127.0.0.1", Target: 80},
+				{HostIP: "192.168.1.5", Target: 80},
+			},
+		}}
+
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		require.NoError(t, err)
+		require.Len(t, devices, 2)
+		assert.Equal(t, "proxy-tcp-auto-80", devices[0].Name)
+		assert.Equal(t, "proxy-tcp-auto-80-1", devices[1].Name)
 	})
 
 	t.Run("a host port range is claimed from", func(t *testing.T) {
