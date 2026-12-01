@@ -42,6 +42,10 @@ func publishedPort(devices map[string]map[string]string, protocol string, port s
 			continue
 		}
 
+		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
 		proto, connect, ok := splitProxyEndpoint(device["connect"])
 		if !ok || proto != protocol {
 			continue
@@ -71,6 +75,10 @@ func proxyPorts(devices map[string]map[string]string) []string {
 			continue
 		}
 
+		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
 		proto, connect, ok := splitProxyEndpoint(device["connect"])
 		if !ok {
 			continue
@@ -91,6 +99,10 @@ func psPorts(devices map[string]map[string]string) []string {
 	for _, name := range slices.Sorted(maps.Keys(devices)) {
 		device := devices[name]
 		if device["type"] != client.InstanceDeviceTypeProxy {
+			continue
+		}
+
+		if device["bind"] != "" && device["bind"] != "host" {
 			continue
 		}
 

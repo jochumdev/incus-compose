@@ -44,6 +44,12 @@ var portDevices = map[string]map[string]string{
 		"listen":  "tcp:[fd42::1]:8666",
 		"connect": "tcp:[::1]:666",
 	},
+	"proxy-reverse": {
+		"type":    "proxy",
+		"bind":    "instance",
+		"listen":  "tcp:127.0.0.1:9000",
+		"connect": "tcp:127.0.0.1:9000",
+	},
 }
 
 func TestPublishedPort(t *testing.T) {
