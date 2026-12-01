@@ -1,11 +1,15 @@
 ---
-date: 2026-08-27T23:33:35.000Z
-dateCreated: 2026-08-02T19:32:24.000Z
+date: 2026-08-27T23:33:35Z
+dateCreated: 2026-08-02T19:32:24Z
 description: Storage volumes beyond the usual lifecycle - raw SFTP access to a volume's contents, and the advisory file lock built on top of it.
 editor: markdown
 title: Storage Volume
-leafwiki_created_at: "2026-08-02T19:32:24.000000000Z"
-leafwiki_updated_at: "2026-08-27T23:33:35.000000000Z"
+leafwiki_id: 7a39Eygdg1
+leafwiki_title: Storage Volume
+leafwiki_created_at: "2026-08-02T19:32:24Z"
+leafwiki_updated_at: "2026-08-27T23:33:35Z"
+leafwiki_creator_id: system
+leafwiki_last_author_id: system
 ---
 
 # Storage Volume

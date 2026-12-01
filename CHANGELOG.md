@@ -17,6 +17,7 @@ form.
 
 - `ps` shows published ports, in a `PORTS` column and a `ports` JSON field, as
   `0.0.0.0:49153->8888/tcp`. (by @tallica)
+
 - An instance can run another image than its service while
   `user.incus-compose.image-override` is set; `up` no longer recreates it on the
   service's image, and recreates it on the override when the rest of the service
@@ -31,6 +32,22 @@ form.
   free host port, as docker does, instead of failing every command; `port`
   prints which one; a host port found taken when the instance starts is replaced
   by another. (by @tallica)
+
+- Building an image with podman on macOS, or with any other remote podman, no
+  longer fails with `'--output' option is not supported in remote mode`.
+  (by @tallica)
+
+- Containers on Incus before 7.6 with LXC older than 7.0 start again: the
+  `lxc.environment.hooks` line added to `raw.lxc` for them is now only set when
+  LXC supports it. On such hosts, instances created by an earlier version keep
+  the line and must be recreated with `up --recreate`, which also recreates
+  project-scoped sidecars. Delete the shared ones first, whichever exist:
+  `incus --project incus-compose delete --force ic-healthd ic-dns` (or the
+  project `--global-project` names). (by @tallica, #290)
+
+- `build` and `up --build` use a `Containerfile` when the build context has no
+  `Dockerfile`, as podman does, instead of failing; a `Dockerfile` still wins
+  when both exist. (by @tallica, #293)
 
 ## [v1.4.2] - 2026-11-22
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"net"
@@ -641,6 +642,24 @@ func instanceImage(c *client.Client, service types.ServiceConfig) (client.Resour
 		dockerfile := service.Build.Dockerfile
 		if dockerfile != "" && !filepath.IsAbs(dockerfile) {
 			dockerfile = filepath.Join(service.Build.Context, dockerfile)
+		}
+
+		// compose-go fills in "Dockerfile" when the file sets no dockerfile,
+		// which hides a context that only has a Containerfile. podman-compose
+		// falls back to it, so do the same; a Dockerfile still wins. An
+		// explicit "dockerfile: Dockerfile" cannot be told apart and falls
+		// back too.
+		if service.Build.Dockerfile == "Dockerfile" {
+			// Lstat, so a dangling Dockerfile symlink still fails in the builder
+			// instead of building the Containerfile.
+			_, err = os.Lstat(dockerfile)
+			if errors.Is(err, fs.ErrNotExist) {
+				containerfile := filepath.Join(service.Build.Context, "Containerfile")
+				_, err = os.Stat(containerfile)
+				if err == nil {
+					dockerfile = containerfile
+				}
+			}
 		}
 
 		buildCfg := &client.BuildConfig{

@@ -1295,6 +1295,82 @@ func TestInstanceImage(t *testing.T) {
 		assert.Equal(t, "/ctx/Dockerfile", img.Config.Build.Dockerfile)
 	})
 
+	t.Run("containerfile is used when the context has no dockerfile", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM scratch\n"), 0o600))
+		res, err := instanceImage(c, types.ServiceConfig{
+			Name:         "cfonly",
+			WorkloadSpec: types.WorkloadSpec{Build: &types.BuildConfig{Context: dir, Dockerfile: "Dockerfile"}},
+		})
+		require.NoError(t, err)
+		img, ok := res.(*client.Image)
+		require.True(t, ok)
+		require.NotNil(t, img.Config.Build)
+		assert.Equal(t, filepath.Join(dir, "Containerfile"), img.Config.Build.Dockerfile)
+	})
+
+	t.Run("dockerfile wins over a containerfile", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM scratch\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o600))
+		res, err := instanceImage(c, types.ServiceConfig{
+			Name:         "cfboth",
+			WorkloadSpec: types.WorkloadSpec{Build: &types.BuildConfig{Context: dir, Dockerfile: "Dockerfile"}},
+		})
+		require.NoError(t, err)
+		img, ok := res.(*client.Image)
+		require.True(t, ok)
+		require.NotNil(t, img.Config.Build)
+		assert.Equal(t, filepath.Join(dir, "Dockerfile"), img.Config.Build.Dockerfile)
+	})
+
+	t.Run("missing dockerfile and containerfile keeps the dockerfile", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		res, err := instanceImage(c, types.ServiceConfig{
+			Name:         "cfnone",
+			WorkloadSpec: types.WorkloadSpec{Build: &types.BuildConfig{Context: dir, Dockerfile: "Dockerfile"}},
+		})
+		require.NoError(t, err)
+		img, ok := res.(*client.Image)
+		require.True(t, ok)
+		require.NotNil(t, img.Config.Build)
+		assert.Equal(t, filepath.Join(dir, "Dockerfile"), img.Config.Build.Dockerfile)
+	})
+
+	t.Run("dangling dockerfile symlink does not fall back to a containerfile", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM scratch\n"), 0o600))
+		require.NoError(t, os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "Dockerfile")))
+		res, err := instanceImage(c, types.ServiceConfig{
+			Name:         "cflink",
+			WorkloadSpec: types.WorkloadSpec{Build: &types.BuildConfig{Context: dir, Dockerfile: "Dockerfile"}},
+		})
+		require.NoError(t, err)
+		img, ok := res.(*client.Image)
+		require.True(t, ok)
+		require.NotNil(t, img.Config.Build)
+		assert.Equal(t, filepath.Join(dir, "Dockerfile"), img.Config.Build.Dockerfile)
+	})
+
+	t.Run("another dockerfile name does not fall back to a containerfile", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM scratch\n"), 0o600))
+		res, err := instanceImage(c, types.ServiceConfig{
+			Name:         "cfother",
+			WorkloadSpec: types.WorkloadSpec{Build: &types.BuildConfig{Context: dir, Dockerfile: "Other.df"}},
+		})
+		require.NoError(t, err)
+		img, ok := res.(*client.Image)
+		require.True(t, ok)
+		require.NotNil(t, img.Config.Build)
+		assert.Equal(t, filepath.Join(dir, "Other.df"), img.Config.Build.Dockerfile)
+	})
+
 	t.Run("absolute dockerfile is left alone", func(t *testing.T) {
 		t.Parallel()
 		res, err := instanceImage(c, types.ServiceConfig{
