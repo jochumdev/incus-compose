@@ -28,6 +28,9 @@ form.
   longer fails with `'--output' option is not supported in remote mode`.
   (by @tallica)
 
+- Pressing Ctrl-C during an image build no longer leaves the builder's
+  temporary image, or podman's export container, behind. (by @tallica)
+
 - Containers on Incus before 7.6 with LXC older than 7.0 start again: the
   `lxc.environment.hooks` line added to `raw.lxc` for them is now only set when
   LXC supports it. On such hosts, instances created by an earlier version keep
