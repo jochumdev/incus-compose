@@ -15,6 +15,9 @@ form.
 
 ### Added
 
+- `ps` shows published ports, in a `PORTS` column and a `ports` JSON field, as
+  `0.0.0.0:49153->8888/tcp`. (by @tallica)
+
 - An instance can run another image than its service while
   `user.incus-compose.image-override` is set; `up` no longer recreates it on the
   service's image, and recreates it on the override when the rest of the service
@@ -23,6 +26,12 @@ form.
   (by @tallica)
 
 ### Fixed
+
+- A port with only a container side (`"8888"`, `"3000-3005"`, `target:` alone)
+  or a host range for one container port (`"8000-8010:80"`) is published on a
+  free host port, as docker does, instead of failing every command; `port`
+  prints which one; a host port found taken when the instance starts is replaced
+  by another. (by @tallica)
 
 - Building an image with podman on macOS, or with any other remote podman, no
   longer fails with `'--output' option is not supported in remote mode`.

@@ -32,6 +32,9 @@ incus-compose ps [SERVICE...]
 The table marks an instance created from an older service config
 `(config changed)`; `--format json` carries `config_hash` and `config_changed`.
 
+The `PORTS` column (`ports` in JSON) lists published ports as
+`0.0.0.0:49153->8888/tcp`.
+
 ## config
 
 Validate and render compose file.
@@ -141,6 +144,15 @@ on:
 ```bash
 $ incus-compose port web 80
 0.0.0.0:8080
+```
+
+A port published with no host side, `"8888"`, answers with the host port
+incus-compose picked for it (see
+[Ephemeral host ports](/compose-compatibility/differences#ephemeral-host-ports)):
+
+```bash
+$ incus-compose port hello 8888
+0.0.0.0:49153
 ```
 
 Unlike `docker compose port`, a stopped instance answers too: the binding is a

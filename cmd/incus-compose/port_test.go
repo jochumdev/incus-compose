@@ -1,13 +1,17 @@
 package main
 
 import (
+	"encoding/json"
+	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lxc/incus-compose/client"
 	"github.com/lxc/incus-compose/internal/testlib"
 	"github.com/lxc/incus-compose/shared"
 )
@@ -39,6 +43,12 @@ var portDevices = map[string]map[string]string{
 		"type":    "proxy",
 		"listen":  "tcp:[fd42::1]:8666",
 		"connect": "tcp:[::1]:666",
+	},
+	"proxy-reverse": {
+		"type":    "proxy",
+		"bind":    "instance",
+		"listen":  "tcp:127.0.0.1:9000",
+		"connect": "tcp:127.0.0.1:9000",
 	},
 }
 
@@ -74,6 +84,16 @@ func TestPublishedPortNoDevices(t *testing.T) {
 
 func TestProxyPorts(t *testing.T) {
 	assert.Equal(t, []string{"80/tcp", "80/tcp", "443/udp", "666/tcp"}, proxyPorts(portDevices))
+}
+
+func TestPsPorts(t *testing.T) {
+	assert.Equal(t, []string{
+		"0.0.0.0:8080->80/tcp",
+		"0.0.0.0:8081->80/tcp",
+		"127.0.0.1:8443->443/udp",
+		"[fd42::1]:8666->666/tcp",
+	}, psPorts(portDevices))
+	assert.Empty(t, psPorts(nil))
 }
 
 // TestE2EPort asks for the host side of a plain and of a NAT proxy, then for a
@@ -196,4 +216,196 @@ func TestE2EPortForward(t *testing.T) {
 			assert.Equal(t, tt.want, cmdLine)
 		})
 	}
+}
+
+// TestE2EPortEphemeral publishes ports with no host side, and one with a host
+// range, and checks each lands on a port of its range that a second `up`
+// leaves alone.
+func TestE2EPortEphemeral(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `services:
+  web:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    ports:
+      - "8888"
+      - "3000-3001"
+      - "19000-19002:81"
+
+  replica:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    deploy:
+      replicas: 2
+    ports:
+      - "8888"
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	port := func(args ...string) uint64 {
+		t.Helper()
+		stdout, err := testlib.RunCompose(ctx, t, pn, "", nil, append([]string{"-f", compose, "port"}, args...)...)
+		require.NoError(t, err)
+
+		host, p, err := net.SplitHostPort(strings.TrimSpace(stdout))
+		require.NoError(t, err)
+		assert.Equal(t, "0.0.0.0", host)
+
+		n, err := strconv.ParseUint(p, 10, 16)
+		require.NoError(t, err)
+		return n
+	}
+
+	queries := [][]string{
+		{"web", "8888"},
+		{"web", "3000"},
+		{"web", "3001"},
+		{"web", "81"},
+		{"--index", "0", "replica", "8888"},
+		{"--index", "1", "replica", "8888"},
+	}
+
+	ports := make([]uint64, len(queries))
+	for i, q := range queries {
+		ports[i] = port(q...)
+	}
+
+	for i, p := range ports {
+		if queries[i][1] == "81" {
+			assert.True(t, p >= 19000 && p <= 19002, "81 is published inside its range, got %d", p)
+			continue
+		}
+
+		assert.True(t, p >= 32768 && p <= 60999, "%v is published on an ephemeral port, got %d", queries[i], p)
+	}
+
+	assert.NotEqual(t, ports[4], ports[5], "two replicas get two ports")
+
+	c := projectClient(ctx, t, pn)
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	inst, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	again, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, inst.CreatedAt, again.CreatedAt, "a second up must not recreate")
+	assert.Equal(t, inst.Config[client.ConfigHashKey], again.Config[client.ConfigHashKey])
+
+	for i, q := range queries {
+		assert.Equal(t, ports[i], port(q...), "a second up keeps the port of %v", q)
+	}
+
+	stdout, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "ps", "--format", "json")
+	require.NoError(t, err)
+
+	var entries []struct {
+		IncusName string   `json:"incus_name"`
+		Ports     []string `json:"ports"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &entries))
+
+	var webPorts []string
+	for _, e := range entries {
+		if e.IncusName == "web-1" {
+			webPorts = e.Ports
+		}
+	}
+
+	assert.Contains(t, webPorts, "0.0.0.0:"+strconv.FormatUint(ports[0], 10)+"->8888/tcp", "ps shows the port `port` printed")
+}
+
+// TestE2EPortEphemeralClash takes a stopped instance's claimed host port with
+// another project's fixed one, and checks its start moves to another port.
+func TestE2EPortEphemeralClash(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+	blocker := pn + "Blocker"
+
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `services:
+  web:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    ports:
+      - "8888"
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	port := func() string {
+		t.Helper()
+		stdout, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "port", "web", "8888")
+		require.NoError(t, err)
+
+		_, p, err := net.SplitHostPort(strings.TrimSpace(stdout))
+		require.NoError(t, err)
+		return p
+	}
+
+	taken := port()
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "stop")
+	require.NoError(t, err)
+
+	blockerDir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `services:
+  blocker:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+    ports:
+      - "` + taken + `:80"
+`,
+	})
+	blockerCompose := filepath.Join(blockerDir, "compose.yaml")
+
+	testlib.CleanupCompose(t, blocker, "-f", blockerCompose, "down", "--project")
+
+	_, err = testlib.RunCompose(ctx, t, blocker, "", nil, "-f", blockerCompose, "up", "--detach")
+	require.NoError(t, err)
+
+	_, stderr, err := testlib.RunComposeStderr(ctx, t, pn, "", nil, "-f", compose, "start")
+	require.NoError(t, err)
+
+	moved := port()
+	assert.NotEqual(t, taken, moved, "the start moves off the taken port")
+	assert.Contains(t, stderr, "A published host port is taken")
+	assert.Contains(t, stderr, "taken="+taken)
+	assert.Contains(t, stderr, "port="+moved)
+
+	c := projectClient(ctx, t, pn)
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	inst, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "Running", inst.Status)
 }

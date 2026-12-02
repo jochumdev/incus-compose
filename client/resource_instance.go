@@ -8,8 +8,10 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -793,8 +795,54 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 		return err
 	}
 
+	resolved := slices.Clone(r.Config.Devices)
+
+	type claimedPort struct {
+		proto string
+		port  uint32
+	}
+	var claimed []claimedPort
+	created := false
+	defer func() {
+		if created {
+			return
+		}
+
+		for _, p := range claimed {
+			r.client.globalClient.releasePort(p.proto, p.port)
+		}
+	}()
+
+	// Reserve fixed host ports before claiming auto ports so this instance and
+	// concurrent creates in the same process do not hand them out.
+	for i := range resolved {
+		proxy := resolved[i].Config.Proxy
+		if resolved[i].Config.DeviceType != InstanceDeviceTypeProxy || proxy.ListenPort == 0 {
+			continue
+		}
+
+		r.client.globalClient.reservePort(proxy.ListenType, proxy.ListenPort)
+	}
+
+	// Not Incus's listen port 0: forkproxy binds a kernel-chosen port but Incus
+	// records it nowhere, and a NAT proxy cannot use it at all.
+	for i := range resolved {
+		proxy := &resolved[i].Config.Proxy
+		if resolved[i].Config.DeviceType != InstanceDeviceTypeProxy || proxy.ListenPort != 0 {
+			continue
+		}
+
+		proxy.ListenPort, err = r.client.globalClient.ClaimPort(ctx, proxy.ListenType, proxy.ListenRange,
+			r.incusName+"/"+resolved[i].Name)
+		if err != nil {
+			return fmt.Errorf("device %q: %w", resolved[i].Name, err)
+		}
+
+		claimed = append(claimed, claimedPort{proto: proxy.ListenType, port: proxy.ListenPort})
+	}
+
 	// Build devices map after volumes are resolved.
-	devices, err := r.buildDevices()
+	devices, err := r.buildDevices(resolved)
 	if err != nil {
 		return err
 	}
@@ -861,6 +909,8 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 		return err
 	}
 
+	created = true
+
 	// Get instance to extract UID/GID
 	err = r.fetch(ctx, nil)
 	if err != nil {
@@ -877,7 +927,7 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 	return nil
 }
 
-func (r *Instance) buildDevices() (map[string]map[string]string, error) {
+func (r *Instance) buildDevices(resolved []InstanceDevice) (map[string]map[string]string, error) {
 	var devices map[string]map[string]string
 
 	if r.Config.ExtraDevices != nil {
@@ -892,7 +942,7 @@ func (r *Instance) buildDevices() (map[string]map[string]string, error) {
 	}
 
 	// Add Devices
-	for _, dev := range r.Config.Devices {
+	for _, dev := range resolved {
 		name, config, err := dev.ToIncusDevice()
 		if err != nil {
 			return nil, err
@@ -1516,31 +1566,47 @@ func (r *Instance) start(ctx context.Context, options Options) error {
 		return ErrRunning
 	}
 
-	// Longer than retryBusy's: the race lasts as long as the other create does.
-	err = retry.New(
-		retry.Context(ctx),
-		retry.Attempts(20),
-		retry.Delay(500*time.Millisecond),
-		retry.DelayType(retry.FixedDelay),
-		retry.LastErrorOnly(true),
-		retry.RetryIf(isIdmapRace),
-	).Do(func() error {
-		_, err := retryBusy(ctx, r, func() (struct{}, error) {
-			op, err := conn.UpdateInstanceState(ctx, r.client.incusProject, r.incusName, incusApi.InstanceStatePut{
-				Action:  "start",
-				Timeout: options.incusTimeout(),
-			}, "")
-			if err != nil {
-				return struct{}{}, ErrOperation.WithText("creating an instance start operation").Wrap(err)
-			}
+	// A port claimed at create can be taken by the time the instance starts,
+	// by a process Incus does not show us; only such a port is swapped.
+	swaps := map[string]int{}
+	for {
+		// Longer than retryBusy's: the race lasts as long as the other create does.
+		err = retry.New(
+			retry.Context(ctx),
+			retry.Attempts(20),
+			retry.Delay(500*time.Millisecond),
+			retry.DelayType(retry.FixedDelay),
+			retry.LastErrorOnly(true),
+			retry.RetryIf(isIdmapRace),
+		).Do(func() error {
+			_, err := retryBusy(ctx, r, func() (struct{}, error) {
+				op, err := conn.UpdateInstanceState(ctx, r.client.incusProject, r.incusName, incusApi.InstanceStatePut{
+					Action:  "start",
+					Timeout: options.incusTimeout(),
+				}, "")
+				if err != nil {
+					return struct{}{}, ErrOperation.WithText("creating an instance start operation").Wrap(err)
+				}
 
-			return struct{}{}, r.client.hookOperation(ctx, ActionStart, r, options, op, nil)
+				return struct{}{}, r.client.hookOperation(ctx, ActionStart, r, options, op, nil)
+			})
+
+			return err
 		})
+		if err == nil {
+			break
+		}
 
-		return err
-	})
-	if err != nil {
-		return ErrOperation.WithText("starting an instance").Wrap(err)
+		name, clashed := clashedProxyDevice(err, r.State().IncusInstance.Devices)
+		if !clashed || swaps[name] >= maxPortSwaps {
+			return ErrOperation.WithText("starting an instance").Wrap(err)
+		}
+
+		swaps[name]++
+		err = r.swapProxyPort(ctx, name)
+		if err != nil {
+			return err
+		}
 	}
 
 	err = r.fetch(ctx, nil)
@@ -1553,6 +1619,100 @@ func (r *Instance) start(ctx context.Context, options Options) error {
 	}
 
 	return nil
+}
+
+// maxPortSwaps bounds how often a start moves a claimed host port per device
+// when found taken.
+const maxPortSwaps = 3
+
+// clashPattern matches the bind error forkproxy reports for a taken listen
+// address, e.g. "listen tcp 0.0.0.0:40000: bind: address already in use" or
+// "listen udp :40000: bind: address already in use". For "[::]:40000" it still
+// says 0.0.0.0, so only the protocol and port are read.
+var clashPattern = regexp.MustCompile(`listen (tcp|udp)\S* \S*:(\d+): bind: address already in use`)
+
+// clashedProxyDevice finds the claimed-port proxy device a start failed on.
+// Incus's message does not name the device, so it is matched by the protocol
+// and port of its listen address. A fixed port and a NAT proxy, which never
+// reports a clash, are not matched.
+func clashedProxyDevice(err error, devices map[string]map[string]string) (string, bool) {
+	m := clashPattern.FindStringSubmatch(err.Error())
+	if m == nil {
+		return "", false
+	}
+
+	proto, port := m[1], m[2]
+
+	for _, name := range slices.Sorted(maps.Keys(devices)) {
+		device := devices[name]
+		if device["type"] != InstanceDeviceTypeProxy || device["nat"] == "true" || !strings.HasPrefix(name, "proxy-"+proto+"-auto-") {
+			continue
+		}
+
+		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
+		listenProto, endpoint, _ := strings.Cut(device["listen"], ":")
+		_, listenPort, splitErr := net.SplitHostPort(endpoint)
+		if splitErr == nil && listenProto == proto && listenPort == port {
+			return name, true
+		}
+	}
+
+	return "", false
+}
+
+// swapProxyPort moves a claimed-port proxy device whose host port was found
+// taken onto a newly claimed one, from the range its service declares.
+func (r *Instance) swapProxyPort(ctx context.Context, name string) error {
+	device := maps.Clone(r.State().IncusInstance.Devices[name])
+
+	proto, endpoint, _ := strings.Cut(device["listen"], ":")
+	addr, oldPort, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return fmt.Errorf("device %q: bad listen address %q: %w", name, device["listen"], err)
+	}
+
+	taken, err := strconv.ParseUint(oldPort, 10, 16)
+	if err != nil {
+		return fmt.Errorf("device %q: bad listen port %q: %w", name, oldPort, err)
+	}
+
+	r.client.globalClient.markPortUsed(proto, uint32(taken))
+
+	// A device the service no longer declares was published with no host side.
+	rng := EphemeralPortRange
+	declared, ok := r.deviceByName(name)
+	if ok && declared.Config.Proxy.ListenRange != [2]uint32{} {
+		rng = declared.Config.Proxy.ListenRange
+	}
+
+	port, err := r.client.globalClient.ClaimPort(ctx, proto, rng, r.incusName+"/"+name)
+	if err != nil {
+		return fmt.Errorf("device %q: %w", name, err)
+	}
+
+	r.client.LogWarn("A published host port is taken, moving to another",
+		"resource", r, "device", name, "taken", taken, "port", port)
+
+	device["listen"] = fmt.Sprintf("%s:%s", proto, proxyEndpoint(addr, port))
+
+	conn, err := r.client.Connection()
+	if err != nil {
+		r.client.globalClient.releasePort(proto, port)
+		return err
+	}
+
+	_, err = retryBusy(ctx, r, func() (struct{}, error) {
+		return struct{}{}, conn.PatchInstanceDevices(ctx, r.client.incusProject, r.incusName, map[string]map[string]string{name: device})
+	})
+	if err != nil {
+		r.client.globalClient.releasePort(proto, port)
+		return ErrOperation.WithText("moving device " + name + " to another host port").Wrap(err)
+	}
+
+	return r.fetch(ctx, nil)
 }
 
 // PushFiles pushes files into the instance over the instance's SFTP endpoint.
@@ -2343,10 +2503,14 @@ func (r *Instance) Delete(ctx context.Context, opts ...Option) error {
 		return err
 	}
 
+	info := r.State().IncusInstance
+	if info != nil {
+		r.client.globalClient.releaseInstancePorts(info.ExpandedDevices)
+	}
+
 	// Replicas share one volume, so every delete but the last finds it in use.
 	if options.Volumes {
 		target := r.Config.Target
-		info := r.State().IncusInstance
 		if info != nil && info.Location != "" && info.Location != "none" {
 			target = info.Location
 		}

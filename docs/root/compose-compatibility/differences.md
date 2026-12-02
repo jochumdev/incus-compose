@@ -149,6 +149,22 @@ services:
 
 _Since: v1.1.0_
 
+### Ephemeral host ports
+
+A port with no host side (`"8888"`, `"3000-3005"`, `target:` alone) is published
+on a free host port in 32768-60999, as Docker does; one with a host range for a
+single container port (`"8000-8010:80"`) gets a free port of that range. `port`
+prints which one.
+
+Incus cannot pick the port itself, so incus-compose picks it when it creates the
+instance, skipping the ports of every proxy device the certificate can see. The
+port is kept on the instance's proxy device: re-running `up` leaves it alone. A
+recreated instance has its port picked again; it usually gets the same one back,
+but not always. A host process outside Incus holding the port is not seen until
+the instance starts; the start then moves the device to another free port, with
+a warning naming both. With `nat: true` the clash goes unnoticed, as the DNAT
+rule shadows the host process.
+
 ## Network Naming
 
 **Docker Compose:**

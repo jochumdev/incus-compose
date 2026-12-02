@@ -42,6 +42,10 @@ func publishedPort(devices map[string]map[string]string, protocol string, port s
 			continue
 		}
 
+		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
 		proto, connect, ok := splitProxyEndpoint(device["connect"])
 		if !ok || proto != protocol {
 			continue
@@ -71,6 +75,10 @@ func proxyPorts(devices map[string]map[string]string) []string {
 			continue
 		}
 
+		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
 		proto, connect, ok := splitProxyEndpoint(device["connect"])
 		if !ok {
 			continue
@@ -78,6 +86,38 @@ func proxyPorts(devices map[string]map[string]string) []string {
 
 		_, port, _ := net.SplitHostPort(connect)
 		ports = append(ports, port+"/"+proto)
+	}
+
+	return ports
+}
+
+// psPorts lists every proxy device the way docker shows a published port,
+// "0.0.0.0:49153->8888/tcp", in device name order.
+func psPorts(devices map[string]map[string]string) []string {
+	ports := []string{}
+
+	for _, name := range slices.Sorted(maps.Keys(devices)) {
+		device := devices[name]
+		if device["type"] != client.InstanceDeviceTypeProxy {
+			continue
+		}
+
+		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
+		proto, connect, ok := splitProxyEndpoint(device["connect"])
+		if !ok {
+			continue
+		}
+
+		_, listen, ok := splitProxyEndpoint(device["listen"])
+		if !ok {
+			continue
+		}
+
+		_, port, _ := net.SplitHostPort(connect)
+		ports = append(ports, listen+"->"+port+"/"+proto)
 	}
 
 	return ports
