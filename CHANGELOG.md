@@ -27,6 +27,13 @@ form.
 
 ### Fixed
 
+- A volume lookup that fails for any reason other than "not found" (the cluster
+  member holding the volume is unreachable, a timeout) is reported as that
+  error, not as a missing volume. `up` used to create a second volume of the
+  same name on a local pool, the shared locks volume included, after which every
+  lookup failed with `More than one cluster member has a volume named ...` and
+  no stack could start on any member. (by @apetrov-dev)
+
 - A port with only a container side (`"8888"`, `"3000-3005"`, `target:` alone)
   or a host range for one container port (`"8000-8010:80"`) is published on a
   free host port, as docker does, instead of failing every command; `port`
