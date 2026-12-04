@@ -429,20 +429,20 @@ form.
   `nil`, causing the subsequent ensure step to accept the still-running instance
   and exit 0 without recreating anything. A failed deletion during recreate now
   aborts the run with an error, while standalone `down` remains best-effort. (by
-  @alien43)
+  @apetrov-dev)
 
 - A network attachment with `internal: true` now correctly sets `ipv4.gateway`
   and `ipv6.gateway` to `none` even without a static address. Previously,
   gateway overrides were only written when a static IP was defined, allowing
   services without static addresses on internal networks to keep default routes
-  and unintended outbound network access. (by @alien43)
+  and unintended outbound network access. (by @apetrov-dev)
 
 - Auto-volume generation now recognizes mount paths covered by custom disk and
   tmpfs devices declared in `x-incus-compose.devices`. Previously, mount paths
   on extra devices were not populated on the typed structs, making them
   invisible to path deduplication. This caused duplicate storage volumes to be
   created for image-declared `VOLUME` paths, failing instance creation with
-  `More than one disk device uses the same path`. (by @alien43)
+  `More than one disk device uses the same path`. (by @apetrov-dev)
 
 - Service-name DNS registration (`raw.dnsmasq`) is now skipped on non-bridge
   networks such as OVN. Because `raw.dnsmasq` is a bridge-only configuration
@@ -495,7 +495,7 @@ form.
   so a list that omits `default` leaves the instance without it. Until now
   nothing in compose could express profile _membership_: `x-incus` merges into
   the instance's config map, and `profiles` is a field on the instance struct,
-  not a config key. (by @alien43)
+  not a config key. (by @apetrov-dev)
 
 - `run SERVICE [COMMAND]` starts a one-off instance and exits with the command's
   own status. One-off instances carry `user.incus-compose.oneoff=true`: `up`
@@ -551,7 +551,7 @@ form.
   dropping every registry image and downloading it again per run, and
   `up --pull always` recreates the services whose image it replaced. A registry
   the client cannot reach leaves the stored image alone instead of failing. (by
-  @jochumdev and @alien43)
+  @jochumdev and @apetrov-dev)
 
 - ic-healthd treats Incus's `instance-resumed` as a start, so `unpause` puts a
   service back under watch at once instead of at the next resync. (by
@@ -638,7 +638,7 @@ form.
 ### Added
 
 - `sysctls:` on a service is mapped to `linux.sysctl.*` on the instance, applied
-  immediately and kept across a restart. (by @alien43)
+  immediately and kept across a restart. (by @apetrov-dev)
 
 - `x-incus-compose.gateway: false` on a service's network attachment allows a
   static `ipv4_address`/`ipv6_address` on a network that declares no CIDR. That
@@ -650,7 +650,7 @@ form.
 - A NIC device carrying `nictype` (`bridged` with a `parent`, say) and no
   managed `network:` is accepted instead of rejected. Incus takes such a device
   on its own, and it is the only way to attach an instance to an unmanaged host
-  bridge. (by @alien43)
+  bridge. (by @apetrov-dev)
 
 - A failed image build says what failed. The lock the build takes first reported
   the daemon's error unwrapped, so anything wrong with it read as a bare
