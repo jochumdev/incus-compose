@@ -202,7 +202,15 @@ func (r *StorageVolume) get(ctx context.Context) error {
 	volume, eTag, err := conn.GetStoragePoolVolume(ctx, r.client.incusProject, r.Config.Pool, "custom", r.incusName, &iclient.GetStoragePoolVolumeArgs{Target: r.Config.Target})
 	if err != nil {
 		r.clearState()
-		return ErrNotFound.Wrap(err)
+
+		// Only a 404 means missing: Ensure creates on ErrNotFound, and a lookup that
+		// failed for another reason (a member that is down) would add a second volume
+		// of the same name on a local pool, after which every lookup fails.
+		if incusApi.StatusErrorCheck(err, http.StatusNotFound) {
+			return ErrNotFound.Wrap(err)
+		}
+
+		return err
 	}
 
 	r.state.Store(&StorageVolumeState{IncusVolume: &volume.StorageVolume, ETag: eTag})
