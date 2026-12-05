@@ -10,10 +10,12 @@ import (
 	"math/rand/v2"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/lxc/incus/v7/shared/api"
 	"github.com/stretchr/testify/require"
 )
@@ -120,6 +122,16 @@ func TestIncusImagePullAndCopy(t *testing.T) {
 	// The cache still holds it: a copy is not a move.
 	_, _, err = conn.GetImage(ctx, cache, fingerprint, nil)
 	require.NoError(t, err)
+
+	// CopyImage must not leave a running secret token open in the cache
+	// (Incus retains canceled operations for 5s with a final status).
+	ops, err := conn.GetOperations(ctx, cache)
+	require.NoError(t, err)
+	for _, op := range ops {
+		if op.Class == api.OperationClassToken {
+			require.True(t, op.StatusCode.IsFinal(), "CopyImage leaked running token operation %s (status %s)", op.ID, op.Status)
+		}
+	}
 }
 
 // operationFingerprint returns the image an operation created. Incus reports
@@ -331,4 +343,203 @@ func TestIncusCreateImageUploadAgainstRealIncus(t *testing.T) {
 
 	_, _, err = conn.GetImage(ctx, project, fingerprint, nil)
 	require.Error(t, err)
+}
+
+// TestIncusCopyImageCancelsSecretToken verifies that CopyImage cancels the
+// secret token operation it minted on the source project once the copy ends,
+// fails to start, or is canceled, while public images never mint one.
+func TestIncusCopyImageCancelsSecretToken(t *testing.T) {
+	t.Parallel()
+
+	const (
+		fingerprint = "deadbeef"
+		tokenID     = "tok-1"
+		copyOpID    = "copy-1"
+	)
+
+	newServer := func(t *testing.T, public bool, createStatus int) (*Connection, *recorder, chan api.Operation, chan struct{}) {
+		t.Helper()
+
+		var (
+			rec      recorder
+			events   = make(chan api.Operation, 4)
+			canceled = make(chan struct{}, 1)
+			upgrader = websocket.Upgrader{}
+		)
+
+		var serverURL string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec.add(r)
+
+			switch {
+			case r.URL.Path == "/1.0/events":
+				socket, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer func() { _ = socket.Close() }()
+
+				for update := range events {
+					metadata, err := json.Marshal(update)
+					if err != nil {
+						return
+					}
+
+					event, err := json.Marshal(api.Event{Type: api.EventTypeOperation, Metadata: metadata})
+					if err != nil {
+						return
+					}
+
+					err = socket.WriteMessage(websocket.TextMessage, event)
+					if err != nil {
+						return
+					}
+				}
+
+			case r.Method == http.MethodGet && r.URL.Path == "/1.0":
+				meta, _ := json.Marshal(api.Server{
+					Environment: api.ServerEnvironment{
+						Addresses:   []string{strings.TrimPrefix(serverURL, "http://")},
+						Certificate: "cert-pem",
+					},
+				})
+				_, _ = io.WriteString(w, `{"type":"sync","status_code":200,"metadata":`+string(meta)+`}`)
+
+			case r.Method == http.MethodGet && r.URL.Path == "/1.0/images/"+fingerprint:
+				meta, _ := json.Marshal(api.Image{
+					Fingerprint: fingerprint,
+					ImagePut:    api.ImagePut{Public: public},
+				})
+				_, _ = io.WriteString(w, `{"type":"sync","status_code":200,"metadata":`+string(meta)+`}`)
+
+			case r.Method == http.MethodPost && r.URL.Path == "/1.0/images/"+fingerprint+"/secret":
+				meta, _ := json.Marshal(api.Operation{
+					ID:         tokenID,
+					Class:      api.OperationClassToken,
+					StatusCode: api.Running,
+					Status:     api.Running.String(),
+					Metadata:   map[string]any{"secret": "s3cr3t"},
+				})
+				_, _ = io.WriteString(w, `{"type":"async","status_code":100,"operation":"/1.0/operations/`+tokenID+`","metadata":`+string(meta)+`}`)
+
+			case r.Method == http.MethodPost && r.URL.Path == "/1.0/images":
+				if createStatus != http.StatusAccepted {
+					w.WriteHeader(createStatus)
+					_, _ = io.WriteString(w, `{"type":"error","error_code":500,"error":"boom"}`)
+					return
+				}
+
+				meta, _ := json.Marshal(api.Operation{
+					ID:         copyOpID,
+					StatusCode: api.Running,
+					Status:     api.Running.String(),
+				})
+				_, _ = io.WriteString(w, `{"type":"async","status_code":100,"operation":"/1.0/operations/`+copyOpID+`","metadata":`+string(meta)+`}`)
+
+			case r.Method == http.MethodDelete && r.URL.Path == "/1.0/operations/"+tokenID:
+				select {
+				case canceled <- struct{}{}:
+				default:
+				}
+				_, _ = io.WriteString(w, `{"type":"sync","status_code":200,"metadata":{}}`)
+
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"type":"error","error_code":404,"error":"not found"}`)
+			}
+		}))
+		serverURL = server.URL
+
+		t.Cleanup(func() {
+			close(events)
+			server.Close()
+		})
+
+		conn, err := NewConnection(&ConfigRemoteInfo{
+			Name:  "copy-test",
+			Addrs: []string{server.URL},
+		})
+		require.NoError(t, err)
+
+		return conn, &rec, events, canceled
+	}
+
+	hasDelete := func(reqs []recordingRequest, project string) bool {
+		for _, r := range reqs {
+			if r.method == http.MethodDelete &&
+				r.url.Path == "/1.0/operations/"+tokenID &&
+				r.url.Query().Get("project") == project {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("cancels token before copy channel closes", func(t *testing.T) {
+		t.Parallel()
+
+		conn, rec, events, _ := newServer(t, false, http.StatusAccepted)
+
+		updates, err := conn.CopyImage(t.Context(), "target", conn, "cache", fingerprint, nil)
+		require.NoError(t, err)
+
+		events <- api.Operation{ID: copyOpID, StatusCode: api.Success, Status: api.Success.String()}
+
+		_, err = WaitOperation(t.Context(), updates)
+		require.NoError(t, err)
+
+		require.True(t, hasDelete(rec.all(), "cache"), "expected DELETE of token op in cache project")
+	})
+
+	t.Run("cancels token when CreateImage fails", func(t *testing.T) {
+		t.Parallel()
+
+		conn, rec, _, _ := newServer(t, false, http.StatusInternalServerError)
+
+		_, err := conn.CopyImage(t.Context(), "target", conn, "cache", fingerprint, nil)
+		require.Error(t, err)
+
+		require.True(t, hasDelete(rec.all(), "cache"), "expected DELETE of token op after CreateImage error")
+	})
+
+	t.Run("cancels token when caller cancels context", func(t *testing.T) {
+		t.Parallel()
+
+		conn, rec, _, canceled := newServer(t, false, http.StatusAccepted)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		updates, err := conn.CopyImage(ctx, "target", conn, "cache", fingerprint, nil)
+		require.NoError(t, err)
+
+		cancel()
+		for range updates {
+		}
+
+		select {
+		case <-canceled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for token cancellation")
+		}
+
+		require.True(t, hasDelete(rec.all(), "cache"), "expected DELETE of token op after context cancellation")
+	})
+
+	t.Run("public image mints no secret", func(t *testing.T) {
+		t.Parallel()
+
+		conn, rec, events, _ := newServer(t, true, http.StatusAccepted)
+
+		updates, err := conn.CopyImage(t.Context(), "target", conn, "cache", fingerprint, nil)
+		require.NoError(t, err)
+
+		events <- api.Operation{ID: copyOpID, StatusCode: api.Success, Status: api.Success.String()}
+
+		_, err = WaitOperation(t.Context(), updates)
+		require.NoError(t, err)
+
+		for _, r := range rec.all() {
+			require.NotContains(t, r.url.Path, "/secret")
+			require.NotEqual(t, http.MethodDelete, r.method)
+		}
+	})
 }

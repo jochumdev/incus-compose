@@ -27,6 +27,10 @@ form.
 
 ### Fixed
 
+- Copying cached images into projects no longer leaks unused image secret
+  tokens, which hit Incus 7.7's per-project cap of 64 pending tokens with
+  `Too many pending image tokens`. (by @jochumdev)
+
 - A volume lookup that fails for any reason other than "not found" (the cluster
   member holding the volume is unreachable, a timeout) is reported as that
   error, not as a missing volume. `up` used to create a second volume of the
@@ -41,11 +45,11 @@ form.
   by another. (by @tallica)
 
 - Building an image with podman on macOS, or with any other remote podman, no
-  longer fails with `'--output' option is not supported in remote mode`.
-  (by @tallica)
+  longer fails with `'--output' option is not supported in remote mode`. (by
+  @tallica)
 
-- Pressing Ctrl-C during an image build no longer leaves the builder's
-  temporary image, or podman's export container, behind. (by @tallica)
+- Pressing Ctrl-C during an image build no longer leaves the builder's temporary
+  image, or podman's export container, behind. (by @tallica)
 
 - Containers on Incus before 7.6 with LXC older than 7.0 start again: the
   `lxc.environment.hooks` line added to `raw.lxc` for them is now only set when
