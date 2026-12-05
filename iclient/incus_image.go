@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/lxc/incus/v7/shared/api"
 )
@@ -177,32 +178,34 @@ func (c *Connection) DeleteImage(ctx context.Context, project string, fingerprin
 	return c.asyncOperation(ctx, project, http.MethodDelete, incusImagesPath+"/"+url.PathEscape(fingerprint), nil, nil, "")
 }
 
-// imageSecret mints the one-time token that fetching a non-public image needs.
+// imageSecret mints the one-time token that fetching a non-public image needs,
+// returning the secret and the token operation so the caller can cancel it if
+// the copy does not consume it.
 //
 // A token operation never reaches a terminal state, so following it would
 // subscribe to events for something that never reports: the response to the
 // request already carries the secret.
-func (c *Connection) imageSecret(ctx context.Context, project string, fingerprint string) (string, error) {
+func (c *Connection) imageSecret(ctx context.Context, project string, fingerprint string) (string, api.Operation, error) {
 	path := incusImagesPath + "/" + url.PathEscape(fingerprint) + "/secret"
 
 	resp, _, err := c.do(ctx, project, http.MethodPost, path, nil, nil, "")
 	if err != nil {
-		return "", fmt.Errorf("minting a secret for %q: %w", fingerprint, err)
+		return "", api.Operation{}, fmt.Errorf("minting a secret for %q: %w", fingerprint, err)
 	}
 
 	op := api.Operation{}
 
 	err = resp.MetadataAsStruct(&op)
 	if err != nil {
-		return "", fmt.Errorf("minting a secret for %q: decoding the operation: %w", fingerprint, err)
+		return "", api.Operation{}, fmt.Errorf("minting a secret for %q: decoding the operation: %w", fingerprint, err)
 	}
 
 	secret, ok := op.Metadata["secret"].(string)
 	if !ok {
-		return "", fmt.Errorf("minting a secret for %q: no secret in the operation metadata", fingerprint)
+		return "", api.Operation{}, fmt.Errorf("minting a secret for %q: no secret in the operation metadata", fingerprint)
 	}
 
-	return secret, nil
+	return secret, op, nil
 }
 
 // CopyImage copies an image out of sourceProject on source into project here.
@@ -253,12 +256,54 @@ func (c *Connection) CopyImage(ctx context.Context, project string, source *Conn
 	}
 
 	// A private image is only fetchable with a token.
+	var token api.Operation
 	if !image.Public {
-		post.Source.Secret, err = source.imageSecret(ctx, sourceProject, fingerprint)
+		post.Source.Secret, token, err = source.imageSecret(ctx, sourceProject, fingerprint)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	return c.CreateImage(ctx, project, post, nil)
+	cancelToken := func() {
+		if token.ID == "" {
+			return
+		}
+
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+
+		_ = source.CancelOperation(cancelCtx, sourceProject, token)
+	}
+
+	updates, err := c.CreateImage(ctx, project, post, nil)
+	if err != nil {
+		cancelToken()
+
+		return nil, err
+	}
+
+	if token.ID == "" {
+		return updates, nil
+	}
+
+	// Same-server copies reuse the image locally without presenting the secret,
+	// leaving the token operation open until Incus expires it (capped at 64 per
+	// project since Incus 7.7). Cancel it once the copy finishes; a remote pull
+	// that did consume it simply answers 404.
+	out := make(chan api.Operation, incusOperationBuffer)
+
+	go func() {
+		defer close(out)
+		defer cancelToken()
+
+		for update := range updates {
+			select {
+			case out <- update:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	return out, nil
 }

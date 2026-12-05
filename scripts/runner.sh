@@ -205,9 +205,9 @@ down() {
 
     # --- Save the runner ----------------------------------------------------
 
-    stop_runner
-    publish_runner ||
-        die "publish failed, the 'runner' image is the one from the last run"
+    # stop_runner
+    # publish_runner ||
+        # die "publish failed, the 'runner' image is the one from the last run"
 
     # --- Drop everything that lives on the ramdisk --------------------------
 

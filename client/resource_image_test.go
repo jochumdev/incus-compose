@@ -417,7 +417,8 @@ func TestImageFromCache(t *testing.T) {
 	require.True(t, ok)
 
 	// Get should fail after delete.
-	require.Error(t, img.get(ctx))
+	_, err = img.get(ctx)
+	require.Error(t, err)
 
 	// Create should work without a source (no panic) as we have the image in cache.
 	img.source = nil
@@ -438,7 +439,8 @@ func TestImagePullNever_StoreHit(t *testing.T) {
 
 	img, ok := r.(*Image)
 	require.True(t, ok)
-	require.Error(t, img.get(ctx))
+	_, err = img.get(ctx)
+	require.Error(t, err)
 
 	// Served from the cache without ever consulting the source.
 	img.source = nil
@@ -950,7 +952,7 @@ func TestImageClearStateKeepsWhatTheSourceHeld(t *testing.T) {
 		s.ETag = "an-etag"
 		s.Size = 42
 		s.Cmd = "sh"
-		s.SourceFingerprint = "b0a1"
+		s.SourceChanged = true
 	})
 
 	img.clearState()
@@ -960,7 +962,7 @@ func TestImageClearStateKeepsWhatTheSourceHeld(t *testing.T) {
 	assert.Empty(t, state.ETag)
 	assert.Zero(t, state.Size)
 
-	assert.Equal(t, "b0a1", state.SourceFingerprint)
+	assert.True(t, state.SourceChanged)
 	assert.Equal(t, "sh", state.Cmd, "the config describes the content, not the fetch")
 }
 
@@ -991,13 +993,10 @@ func TestImageResolveSource(t *testing.T) {
 
 	state := img.State()
 	require.NotNil(t, state.IncusAlias)
-	require.NotEmpty(t, state.SourceFingerprint)
 
-	// The tag has not moved, so what the registry resolves to must be the
-	// fingerprint the stored image already carries. incusd hashes the layer
-	// digests rather than the manifest, and any other shape here would read as
-	// changed on every run.
-	assert.Equal(t, state.IncusAlias.Target, state.SourceFingerprint)
+	// The tag has not moved, so resolving the registry must not mark the
+	// stored image as changed regardless of how incusd hashes its fingerprint.
+	assert.False(t, state.SourceChanged)
 	assert.Zero(t, deletes, "resolving a source deletes nothing")
 }
 
