@@ -11,6 +11,32 @@ leafwiki_last_author_id: system
 
 # Inspecting a project
 
+## ls
+
+List incus-compose-managed projects on the target Incus server. Does not require
+a local `compose.yaml`.
+
+```
+incus-compose ls [options]
+```
+
+| Option          | Description                                                        |
+| --------------- | ------------------------------------------------------------------ |
+| `-a`, `--all`   | Include stopped projects (including empty projects kept by `down`) |
+| `-q`, `--quiet` | Only display project names                                         |
+| `--format`      | `table` (default) or `json`                                        |
+| `--filter`      | Filter output by conditions (repeatable; `name=<regex>`)           |
+
+By default, only projects with running or paused instances are shown and
+`STATUS` counts active instances only (e.g. `running(2)`). With `--all`, stopped
+and empty projects are included and `STATUS` counts all service instances (e.g.
+`exited(1), running(2)` or empty for a project whose instances were removed by
+`down`). Sidecars and one-off instances are excluded, as are `--global-project`
+and `--image-cache`.
+
+`--format json` prints a JSON array with `Name`, `Status` and `ConfigFiles`
+keys, matching `docker compose ls`.
+
 ## ps
 
 List containers (instances). This is the `docker compose`-compatible variant;
@@ -169,6 +195,10 @@ flags that deliberately have none.
 
 | Command  | Variable                           | Flag              | Description                              |
 | -------- | ---------------------------------- | ----------------- | ---------------------------------------- |
+| `ls`     | `INCUS_COMPOSE_LS_ALL`             | `--all`, `-a`     | Include stopped projects                 |
+| `ls`     | `INCUS_COMPOSE_LS_QUIET`           | `--quiet`, `-q`   | Only display project names               |
+| `ls`     | `INCUS_COMPOSE_LS_FORMAT`          | `--format`        | Output format: `table` or `json`         |
+| `ls`     | `INCUS_COMPOSE_LS_FILTER`          | `--filter`        | Filter output by conditions              |
 | `ps`     | `INCUS_COMPOSE_PS_ALL`             | `--all`, `-a`     | Show all containers, including stopped   |
 | `ps`     | `INCUS_COMPOSE_PS_QUIET`           | `--quiet`, `-q`   | Only display Incus instance names        |
 | `ps`     | `INCUS_COMPOSE_PS_SERVICES`        | `--services`      | Display services instead of instances    |

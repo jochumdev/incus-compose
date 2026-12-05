@@ -15,6 +15,11 @@ form.
 
 ### Added
 
+- `ls` lists incus-compose-managed projects on the target Incus server without
+  requiring a local `compose.yaml`, supporting `-a`/`--all`, `-q`/`--quiet`,
+  `--format` (`table` or `json`), and `--filter name=<pattern>`. (by @jochumdev,
+  #305)
+
 - `ps` shows published ports, in a `PORTS` column and a `ports` JSON field, as
   `0.0.0.0:49153->8888/tcp`. (by @tallica)
 

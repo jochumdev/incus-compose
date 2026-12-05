@@ -103,7 +103,7 @@ follow that split.
 | [up and down](up-and-down/)          | `up`, `down`                                          |
 | [Lifecycle](lifecycle/)              | `start`, `stop`, `kill`, `restart`, `pause`/`unpause` |
 | [Images](images/)                    | `build`, `pull`                                       |
-| [Inspecting](inspect/)               | `ps`, `config`, `logs`, `top`, `events`, `port`       |
+| [Inspecting](inspect/)               | `ls`, `ps`, `config`, `logs`, `top`, `events`, `port` |
 | [exec, run and cp](exec-run-and-cp/) | `exec`, `run`, `cp`                                   |
 
 **extensions** - no `docker compose` counterpart, or better than the one there
@@ -130,6 +130,7 @@ is reachable through the `incus-compose incus` passthrough, which runs any
 | `up`                         | `up`                         |                                                                |
 | `down`                       | `down`                       |                                                                |
 | `start` / `stop` / `restart` | `start` / `stop` / `restart` |                                                                |
+| `ls`                         | `ls`                         |                                                                |
 | `ps`                         | `ps`                         |                                                                |
 | `logs`                       | `logs`                       |                                                                |
 | `exec`                       | `exec`                       |                                                                |

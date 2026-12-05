@@ -354,6 +354,7 @@ func newRootCommand() *cli.Command {
 		newPauseCommand(client.ActionUnpause),
 		newBackupCommand(),
 		newListCommand(),
+		newLsCommand(),
 		newPsCommand(),
 		newPullCommand(),
 		newConfigCommand(),
