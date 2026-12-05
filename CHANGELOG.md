@@ -31,6 +31,10 @@ form.
   tokens, which hit Incus 7.7's per-project cap of 64 pending tokens with
   `Too many pending image tokens`. (by @jochumdev)
 
+- OCI image staleness checks (`pull`, `up --pull always`) now compare OCI
+  manifest digests instead of reproducing `incusd`'s internal fingerprint hash,
+  fixing unnecessary re-pulls on Incus 7.7+. (by @jochumdev)
+
 - A volume lookup that fails for any reason other than "not found" (the cluster
   member holding the volume is unreachable, a timeout) is reported as that
   error, not as a missing volume. `up` used to create a second volume of the

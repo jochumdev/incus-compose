@@ -375,7 +375,7 @@ func ociContentType(body []byte) string {
 
 // ociTestImage is an Image with just enough set to reach a registry.
 func ociTestImage(addr string) *Image {
-	return &Image{
+	img := &Image{
 		image: "library/redis:alpine",
 		source: &imageSource{info: &iclient.ConfigRemoteInfo{
 			Name:     "reg",
@@ -383,6 +383,9 @@ func ociTestImage(addr string) *Image {
 			Protocol: "oci",
 		}},
 	}
+	img.state.Store(&ImageState{})
+
+	return img
 }
 
 func TestOCIResolveSource(t *testing.T) {
@@ -448,7 +451,7 @@ func TestOCIResolveSource(t *testing.T) {
 
 		server, _ := ociTestRegistry(t, blobs, indexDigest)
 
-		_, _, got, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
+		_, got, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
 		require.NoError(t, err)
 
 		assert.Equal(t, &ociImageConfig{
@@ -466,16 +469,16 @@ func TestOCIResolveSource(t *testing.T) {
 		}, got)
 	})
 
-	// A refresh needs both, and the config hangs off the manifest the fingerprint
-	// was hashed from, so asking for them separately would walk the index twice.
-	t.Run("the fingerprint and the config come from one walk", func(t *testing.T) {
+	// A refresh needs both, and the config hangs off the manifest whose digest
+	// identifies it, so asking for them separately would walk the index twice.
+	t.Run("the digest and the config come from one walk", func(t *testing.T) {
 		t.Parallel()
 
 		server, requests := ociTestRegistry(t, blobs, indexDigest)
 
-		_, fingerprint, config, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
+		gotDigest, config, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
 		require.NoError(t, err)
-		require.NotEmpty(t, fingerprint)
+		require.Equal(t, manifestDigest.String(), gotDigest)
 		require.NotNil(t, config)
 
 		assert.Equal(t, int64(3), requests.Load(), "the index, the manifest it names, and the config blob")
@@ -487,9 +490,9 @@ func TestOCIResolveSource(t *testing.T) {
 
 		server, _ := ociTestRegistry(t, blobs, manifestDigest)
 
-		_, _, got, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
+		gotDigest, got, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
 		require.NoError(t, err)
-
+		assert.Equal(t, manifestDigest.String(), gotDigest)
 		assert.Equal(t, []string{"redis-server"}, got.Cmd)
 	})
 
@@ -498,7 +501,7 @@ func TestOCIResolveSource(t *testing.T) {
 
 		server, _ := ociTestRegistry(t, blobs, indexDigest)
 
-		_, _, _, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "s390x")
+		_, _, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "s390x")
 		require.ErrorIs(t, err, ErrNoPlatform)
 	})
 
@@ -509,7 +512,7 @@ func TestOCIResolveSource(t *testing.T) {
 
 		server, _ := ociTestRegistry(t, blobs, manifestDigest)
 
-		_, _, _, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "arm64")
+		_, _, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "arm64")
 		require.ErrorIs(t, err, ErrNoPlatform)
 	})
 
@@ -543,7 +546,7 @@ func TestOCIResolveSource(t *testing.T) {
 			winConfigDigest:   win,
 		}, winManifestDigest)
 
-		_, _, _, err = ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
+		_, _, err = ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
 		require.ErrorIs(t, err, ErrNoPlatform)
 	})
 
@@ -576,9 +579,105 @@ func TestOCIResolveSource(t *testing.T) {
 			bareConfigDigest:   bare,
 		}, bareManifestDigest)
 
-		_, _, got, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
+		_, got, err := ociTestImage(server.URL).ociResolveSource(t.Context(), "amd64")
 		require.NoError(t, err)
 
 		assert.Equal(t, &ociImageConfig{ImageConfig: ocispec.ImageConfig{User: "nobody"}}, got)
+	})
+}
+
+func TestOCIStoredDigest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		props map[string]string
+		want  string
+	}{
+		{
+			name: "oci.digest wins over id",
+			props: map[string]string{
+				"oci.digest": "sha256:fromprop",
+				"id":         "library/alpine@sha256:fromid",
+			},
+			want: "sha256:fromprop",
+		},
+		{
+			name:  "falls back to pinned digest on incus id property",
+			props: map[string]string{"id": "library/alpine@sha256:fromid"},
+			want:  "sha256:fromid",
+		},
+		{
+			name:  "unpinned id without digest returns empty",
+			props: map[string]string{"id": "library/alpine:3.22"},
+			want:  "",
+		},
+		{
+			name:  "empty properties return empty",
+			props: map[string]string{},
+			want:  "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, ociStoredDigest(tt.props))
+		})
+	}
+}
+
+func TestImageReadSourceOCI(t *testing.T) {
+	t.Parallel()
+
+	config, err := json.Marshal(ociImage{
+		Image:  ocispec.Image{Platform: ocispec.Platform{OS: "linux", Architecture: "amd64"}},
+		Config: ociImageConfig{ImageConfig: ocispec.ImageConfig{Cmd: []string{"sh"}}},
+	})
+	require.NoError(t, err)
+
+	configDigest := digest.FromBytes(config)
+	manifest, err := json.Marshal(ocispec.Manifest{
+		MediaType: ocispec.MediaTypeImageManifest,
+		Config: ocispec.Descriptor{
+			MediaType: ocispec.MediaTypeImageConfig,
+			Digest:    configDigest,
+			Size:      int64(len(config)),
+		},
+	})
+	require.NoError(t, err)
+
+	manifestDigest := digest.FromBytes(manifest)
+	server, _ := ociTestRegistry(t, map[digest.Digest][]byte{
+		manifestDigest: manifest,
+		configDigest:   config,
+	}, manifestDigest)
+
+	t.Run("same digest leaves SourceChanged false", func(t *testing.T) {
+		t.Parallel()
+
+		img := ociTestImage(server.URL)
+		img.platform = "amd64"
+		img.readSource(t.Context(), manifestDigest.String())
+		assert.False(t, img.State().SourceChanged)
+	})
+
+	t.Run("different digest sets SourceChanged true", func(t *testing.T) {
+		t.Parallel()
+
+		img := ociTestImage(server.URL)
+		img.platform = "amd64"
+		img.readSource(t.Context(), "sha256:old")
+		assert.True(t, img.State().SourceChanged)
+	})
+
+	t.Run("missing stored digest sets SourceChanged true", func(t *testing.T) {
+		t.Parallel()
+
+		img := ociTestImage(server.URL)
+		img.platform = "amd64"
+		img.readSource(t.Context(), "")
+		assert.True(t, img.State().SourceChanged)
 	})
 }

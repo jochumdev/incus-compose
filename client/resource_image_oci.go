@@ -3,7 +3,6 @@ package client
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -57,7 +56,7 @@ func (h *ociHealthcheck) Disabled() bool {
 }
 
 // ociStoreConfig writes an image's OCI config into its properties.
-func (r *Image) ociStoreConfig(ctx context.Context, server *iclient.Connection, project string, fingerprint string, config *ociImageConfig) error {
+func (r *Image) ociStoreConfig(ctx context.Context, server *iclient.Connection, project string, fingerprint string, digest string, config *ociImageConfig) error {
 	img, eTag, err := server.GetImage(ctx, project, fingerprint, nil)
 	if err != nil {
 		return ErrNotFound.WithText("the image the properties belong to").Wrap(err)
@@ -74,19 +73,15 @@ func (r *Image) ociStoreConfig(ctx context.Context, server *iclient.Connection, 
 			return nil
 		}
 
-		if r.State().SourceFingerprint != "" {
-			// A refresh read it, deciding whether to re-pull this image.
-			state = r.State()
-		} else {
-			_, _, fetched, err := r.ociResolveSource(ctx, r.platform)
-			if err != nil {
-				r.client.LogWarn("Cannot read the image config from its registry", "resource", r, "error", err)
+		fetchedDigest, fetched, err := r.ociResolveSource(ctx, r.platform)
+		if err != nil {
+			r.client.LogWarn("Cannot read the image config from its registry", "resource", r, "error", err)
 
-				return nil
-			}
-
-			ociStateFromConfig(state, fetched)
+			return nil
 		}
+
+		digest = fetchedDigest
+		ociStateFromConfig(state, fetched)
 	}
 
 	props := maps.Clone(img.Properties)
@@ -95,6 +90,9 @@ func (r *Image) ociStoreConfig(ctx context.Context, server *iclient.Connection, 
 	}
 
 	ociWriteProperties(state, props)
+	if digest != "" {
+		props["oci.digest"] = digest
+	}
 
 	err = server.UpdateImage(ctx, project, fingerprint, incusApi.ImagePut{
 		AutoUpdate: img.AutoUpdate,
@@ -111,18 +109,17 @@ func (r *Image) ociStoreConfig(ctx context.Context, server *iclient.Connection, 
 }
 
 // ociResolveSource reads the manifest built for platform, picking it out of the
-// index when the reference is multi-arch, and answers the three questions it
-// holds: the manifest digest to pin a pull to, the fingerprint Incus would give
-// the image, and the image's config.
-func (r *Image) ociResolveSource(ctx context.Context, platform string) (string, string, *ociImageConfig, error) {
+// index when the reference is multi-arch, and returns the manifest digest to
+// pin a pull to along with the image's config.
+func (r *Image) ociResolveSource(ctx context.Context, platform string) (string, *ociImageConfig, error) {
 	repo, err := iclient.NewRepository(r.source.info, r.image)
 	if err != nil {
-		return "", "", nil, err
+		return "", nil, err
 	}
 
 	desc, rc, err := repo.FetchReference(ctx, repo.Reference.ReferenceOrDefault())
 	if err != nil {
-		return "", "", nil, ErrImageSource.WithText("fetching " + repo.Reference.String()).Wrap(err)
+		return "", nil, ErrImageSource.WithText("fetching " + repo.Reference.String()).Wrap(err)
 	}
 
 	// ReadAll checks the bytes against the descriptor's size and digest.
@@ -131,19 +128,19 @@ func (r *Image) ociResolveSource(ctx context.Context, platform string) (string, 
 	_ = rc.Close()
 
 	if err != nil {
-		return "", "", nil, ErrImageSource.WithText("reading " + repo.Reference.String()).Wrap(err)
+		return "", nil, ErrImageSource.WithText("reading " + repo.Reference.String()).Wrap(err)
 	}
 
 	indexed := desc.MediaType == ocispec.MediaTypeImageIndex || desc.MediaType == dockerManifestList
 	if indexed {
 		desc, err = ociPickManifest(body, platform)
 		if err != nil {
-			return "", "", nil, err
+			return "", nil, err
 		}
 
 		body, err = ociFetchDescriptor(ctx, repo, desc)
 		if err != nil {
-			return "", "", nil, ErrImageSource.WithText(fmt.Sprintf("fetching the %s manifest of %s", platform, repo.Reference)).Wrap(err)
+			return "", nil, ErrImageSource.WithText(fmt.Sprintf("fetching the %s manifest of %s", platform, repo.Reference)).Wrap(err)
 		}
 	}
 
@@ -151,27 +148,20 @@ func (r *Image) ociResolveSource(ctx context.Context, platform string) (string, 
 
 	err = json.Unmarshal(body, &manifest)
 	if err != nil {
-		return "", "", nil, ErrInvalidFormat.WithText("the manifest of " + repo.Reference.String()).Wrap(err)
-	}
-
-	// incusd hashes the layer digests skopeo reports rather than the manifest
-	// digest, so anything else compares as changed on every run.
-	h := sha256.New()
-	for _, layer := range manifest.Layers {
-		h.Write([]byte(layer.Digest))
+		return "", nil, ErrInvalidFormat.WithText("the manifest of " + repo.Reference.String()).Wrap(err)
 	}
 
 	// docker's config media type differs from OCI's, the document does not.
 	body, err = ociFetchDescriptor(ctx, repo, manifest.Config)
 	if err != nil {
-		return "", "", nil, ErrImageSource.WithText("fetching the config of " + repo.Reference.String()).Wrap(err)
+		return "", nil, ErrImageSource.WithText("fetching the config of " + repo.Reference.String()).Wrap(err)
 	}
 
 	var image ociImage
 
 	err = json.Unmarshal(body, &image)
 	if err != nil {
-		return "", "", nil, ErrInvalidFormat.WithText("the config of " + repo.Reference.String()).Wrap(err)
+		return "", nil, ErrInvalidFormat.WithText("the config of " + repo.Reference.String()).Wrap(err)
 	}
 
 	// A single-manifest reference was matched against nothing on the way here,
@@ -181,13 +171,13 @@ func (r *Image) ociResolveSource(ctx context.Context, platform string) (string, 
 	if !indexed {
 		got := ociPlatform(&image.Platform)
 		if image.OS != "linux" || got != platform {
-			return "", "", nil, ErrNoPlatform.WithText(fmt.Sprintf(
+			return "", nil, ErrNoPlatform.WithText(fmt.Sprintf(
 				"%s is %s, not linux/%s",
 				repo.Reference, cmp.Or(image.OS, "an image of no OS")+"/"+cmp.Or(got, "no architecture Incus runs"), platform))
 		}
 	}
 
-	return desc.Digest.String(), fmt.Sprintf("%x", h.Sum(nil)), &image.Config, nil
+	return desc.Digest.String(), &image.Config, nil
 }
 
 // ociFetchDescriptor reads one manifest or blob the registry already described.
@@ -333,6 +323,22 @@ func ociWriteProperties(s *ImageState, props map[string]string) {
 		blob, _ := json.Marshal(s.Healthcheck)
 		props["oci.healthcheck"] = string(blob)
 	}
+}
+
+// ociStoredDigest returns the OCI manifest digest recorded on an image,
+// falling back to the pinned digest Incus writes into its id property.
+func ociStoredDigest(props map[string]string) string {
+	digest := props["oci.digest"]
+	if digest != "" {
+		return digest
+	}
+
+	_, digest, ok := strings.Cut(props["id"], "@")
+	if ok && strings.Contains(digest, ":") {
+		return digest
+	}
+
+	return ""
 }
 
 // ociReadProperties reads oci.* values into s. An image cached without oci.cmd

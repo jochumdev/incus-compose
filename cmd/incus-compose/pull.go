@@ -143,15 +143,7 @@ func refreshImages(ctx context.Context, c *client.Client, resources []client.Res
 			continue
 		}
 
-		state := img.State()
-
-		// An empty side is a source nothing resolved, or an image this run just
-		// created; neither says what is stored is out of date.
-		if state.SourceFingerprint == "" || state.IncusAlias == nil {
-			continue
-		}
-
-		if state.SourceFingerprint != state.IncusAlias.Target {
+		if img.State().SourceChanged {
 			stale = append(stale, img)
 		}
 	}

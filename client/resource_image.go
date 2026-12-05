@@ -181,10 +181,9 @@ type ImageState struct {
 	// resolved best-effort before a download. 0 when unknown.
 	Size int64
 
-	// SourceFingerprint is what the source held at the last OptionResolveSource,
-	// in the shape Incus fingerprints by. Empty when nothing resolved it, and
-	// set means the OCI fields above came from the source rather than the image.
-	SourceFingerprint string
+	// SourceChanged reports whether OptionResolveSource found that the image's
+	// source has moved off the stored copy.
+	SourceChanged bool
 }
 
 // newImage returns an existing Image resource or creates a new one.
@@ -467,10 +466,10 @@ func (r *Image) Ensure(ctx context.Context, opts ...Option) error {
 	}
 
 	// Try to get existing image
-	err = r.get(ctx)
+	storedDigest, err := r.get(ctx)
 	if err == nil {
 		if args.ResolveSource {
-			r.readSource(ctx)
+			r.readSource(ctx, storedDigest)
 		}
 
 		err = r.client.hookAfter(ctx, ActionEnsure, r, args, err)
@@ -487,7 +486,7 @@ func (r *Image) Ensure(ctx context.Context, opts ...Option) error {
 	err = r.create(ctx, args)
 	if err != nil {
 		// A concurrent creator may have won the race; adopt whatever is there.
-		getErr := r.get(ctx)
+		_, getErr := r.get(ctx)
 		if getErr == nil {
 			err = nil
 		}
@@ -597,30 +596,29 @@ func (r *Image) pullRequest(alias string, fingerprint string) incusApi.ImagesPos
 // resolves an unpinned reference with skopeo on whichever cluster member
 // handles the pull - which is how the store ends up holding one member's
 // architecture for everybody.
-func (r *Image) pullSource(ctx context.Context) (string, *ociImageConfig, error) {
+func (r *Image) pullSource(ctx context.Context) (string, string, *ociImageConfig, error) {
 	if r.NativeIncus() {
 		fingerprint, err := r.sourceFingerprint(ctx)
 
-		return fingerprint, nil, err
+		return fingerprint, "", nil, err
 	}
 
 	if r.source.info.Protocol != "oci" {
-		return r.image, nil, nil
+		return r.image, "", nil, nil
 	}
 
-	digest, fingerprint, config, err := r.ociResolveSource(ctx, r.platform)
+	digest, config, err := r.ociResolveSource(ctx, r.platform)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 
 	r.updateState(func(s *ImageState) {
-		s.SourceFingerprint = fingerprint
 		ociStateFromConfig(s, config)
 	})
 
 	name, _, _ := strings.Cut(r.image, "@")
 
-	return name + "@" + digest, config, nil
+	return name + "@" + digest, digest, config, nil
 }
 
 // verifyArch rejects a stored image whose architecture is not the one asked
@@ -679,20 +677,21 @@ func (r *Image) sourceFingerprint(ctx context.Context) (string, error) {
 	return image.Fingerprint, nil
 }
 
-func (r *Image) get(ctx context.Context) error {
+func (r *Image) get(ctx context.Context) (string, error) {
 	conn, err := r.client.Connection()
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// Check if image alias exists in cache
 	alias, eTag, err := conn.GetImageAlias(ctx, r.client.incusProject, r.incusName, nil)
 	if err != nil {
 		r.clearState()
-		return ErrNotFound.Wrap(err)
+		return "", ErrNotFound.Wrap(err)
 	}
 
 	next := &ImageState{IncusAlias: alias, ETag: eTag}
+	storedDigest := ""
 
 	img, _, err := conn.GetImage(ctx, r.client.incusProject, alias.Target, nil)
 	if err == nil {
@@ -702,16 +701,17 @@ func (r *Image) get(ctx context.Context) error {
 		if !r.projectArchOK(img.Architecture) {
 			r.clearState()
 
-			return ErrNotFound.WithText(fmt.Sprintf("the project holds %s, not %s", img.Architecture, r.arch))
+			return "", ErrNotFound.WithText(fmt.Sprintf("the project holds %s, not %s", img.Architecture, r.arch))
 		}
 
 		next.Size = img.Size
+		storedDigest = ociStoredDigest(img.Properties)
 		ociReadProperties(next, img.Properties)
 	}
 
 	r.state.Store(next)
 
-	return nil
+	return storedDigest, nil
 }
 
 // projectArchOK reports whether an image already in the project is the one this
@@ -743,11 +743,10 @@ func (r *Image) projectArchOK(stored string) bool {
 	return stored == want
 }
 
-// readSource records what the source holds now, so a caller can tell it apart
-// from what is stored. A source it cannot reach leaves the state empty rather
-// than failing: a client that cannot see the registry its server pulls from
-// still has a usable image.
-func (r *Image) readSource(ctx context.Context) {
+// readSource records whether the source has moved off the stored copy. A source
+// it cannot reach leaves SourceChanged false rather than failing: a client that
+// cannot see the registry its server pulls from still has a usable image.
+func (r *Image) readSource(ctx context.Context, storedDigest string) {
 	if r.source == nil {
 		return
 	}
@@ -760,7 +759,9 @@ func (r *Image) readSource(ctx context.Context) {
 			return
 		}
 
-		r.updateState(func(s *ImageState) { s.SourceFingerprint = fingerprint })
+		r.updateState(func(s *ImageState) {
+			s.SourceChanged = s.IncusAlias != nil && fingerprint != s.IncusAlias.Target
+		})
 
 		return
 	}
@@ -771,7 +772,7 @@ func (r *Image) readSource(ctx context.Context) {
 
 	// An index holds one manifest per architecture, and the one to compare
 	// against is the one this image was pulled for.
-	_, fingerprint, config, err := r.ociResolveSource(ctx, r.platform)
+	digest, config, err := r.ociResolveSource(ctx, r.platform)
 	if err != nil {
 		r.client.LogWarn("Cannot resolve the image on its registry", "resource", r, "error", err)
 
@@ -779,7 +780,7 @@ func (r *Image) readSource(ctx context.Context) {
 	}
 
 	r.updateState(func(s *ImageState) {
-		s.SourceFingerprint = fingerprint
+		s.SourceChanged = storedDigest != digest
 		ociStateFromConfig(s, config)
 	})
 }
@@ -789,7 +790,7 @@ func (r *Image) copyToCache(ctx context.Context, args Options) (*incusApi.ImageA
 		return nil, ErrImageSource.WithText("not configured")
 	}
 
-	fingerprint, ociCfg, err := r.pullSource(ctx)
+	fingerprint, digest, ociCfg, err := r.pullSource(ctx)
 	if err != nil {
 		if errors.Is(err, ErrNoPlatform) {
 			return nil, err
@@ -833,7 +834,7 @@ func (r *Image) copyToCache(ctx context.Context, args Options) (*incusApi.ImageA
 	}
 
 	// Extract oci informations with a temporary instance.
-	err = r.ociStoreConfig(ctx, r.cache.incus, r.cache.incusProject, cacheAlias.Target, ociCfg)
+	err = r.ociStoreConfig(ctx, r.cache.incus, r.cache.incusProject, cacheAlias.Target, digest, ociCfg)
 	if err != nil {
 		return nil, ErrCreate.WithText("extracting OCI config from the image").Wrap(err)
 	}
@@ -877,7 +878,7 @@ func (r *Image) copyToProject(ctx context.Context, args Options, cacheAlias *inc
 	err = r.client.hookOperation(ctx, ActionEnsure, r, args, op, err)
 	if err != nil {
 		// A concurrent copy may have won the race; adopt whatever is there.
-		getErr := r.get(ctx)
+		_, getErr := r.get(ctx)
 		if getErr == nil {
 			return nil
 		}
@@ -885,12 +886,13 @@ func (r *Image) copyToProject(ctx context.Context, args Options, cacheAlias *inc
 		return ErrCreate.WithText("project image").Wrap(err)
 	}
 
-	err = r.ociStoreConfig(ctx, conn, r.client.incusProject, cacheAlias.Target, nil)
+	err = r.ociStoreConfig(ctx, conn, r.client.incusProject, cacheAlias.Target, "", nil)
 	if err != nil {
 		return ErrCreate.WithText("storing OCI config in project image").Wrap(err)
 	}
 
-	return r.get(ctx)
+	_, err = r.get(ctx)
+	return err
 }
 
 // lockStore takes the per-alias lock, returning a release func.
@@ -932,7 +934,7 @@ func (r *Image) materialize(ctx context.Context, args Options) (*incusApi.ImageA
 	if err == nil {
 		// An entry cached before the split still concatenates entrypoint and
 		// command, so reading the config again upgrades it where it lies.
-		err = r.ociStoreConfig(ctx, r.cache.incus, r.cache.incusProject, cacheAlias.Target, nil)
+		err = r.ociStoreConfig(ctx, r.cache.incus, r.cache.incusProject, cacheAlias.Target, "", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -953,7 +955,7 @@ func (r *Image) materialize(ctx context.Context, args Options) (*incusApi.ImageA
 		}
 
 		// Extract oci informations with a temporary instance.
-		err = r.ociStoreConfig(ctx, r.cache.incus, r.cache.incusProject, cacheAlias.Target, nil)
+		err = r.ociStoreConfig(ctx, r.cache.incus, r.cache.incusProject, cacheAlias.Target, "", nil)
 		if err != nil {
 			return nil, ErrCreate.WithText("extracting OCI config from the image").Wrap(err)
 		}
@@ -976,7 +978,7 @@ func (r *Image) createDirect(ctx context.Context, args Options) error {
 		return ErrImageSource.WithText("not configured")
 	}
 
-	fingerprint, ociCfg, err := r.pullSource(ctx)
+	fingerprint, digest, ociCfg, err := r.pullSource(ctx)
 	if err != nil {
 		return err
 	}
@@ -1008,12 +1010,13 @@ func (r *Image) createDirect(ctx context.Context, args Options) error {
 	}
 
 	// Extract oci informations with a temporary instance.
-	err = r.ociStoreConfig(ctx, conn, r.client.incusProject, targetAlias.Target, ociCfg)
+	err = r.ociStoreConfig(ctx, conn, r.client.incusProject, targetAlias.Target, digest, ociCfg)
 	if err != nil {
 		return ErrCreate.WithText("extracting OCI config from the image").Wrap(err)
 	}
 
-	return r.get(ctx)
+	_, err = r.get(ctx)
+	return err
 }
 
 // ensureBuild handles the Ensure lifecycle for locally-built images. It does not
@@ -1023,7 +1026,7 @@ func (r *Image) ensureBuild(ctx context.Context, args Options) error {
 		return err
 	}
 
-	err := r.get(ctx)
+	_, err := r.get(ctx)
 	if err == nil && args.Build.Mode != BuildForce {
 		return r.client.hookAfter(ctx, ActionEnsure, r, args, nil)
 	}
@@ -1194,7 +1197,7 @@ func (r *Image) importBuilt(ctx context.Context, args Options, target imageTarge
 
 	// The builder already said what the entrypoint and command are, so a built
 	// image needs no registry to read its own config back from.
-	err = r.ociStoreConfig(ctx, target.conn, target.project, built.Target, ociCfg)
+	err = r.ociStoreConfig(ctx, target.conn, target.project, built.Target, "", ociCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -1252,7 +1255,8 @@ func (r *Image) Delete(ctx context.Context, opts ...Option) error {
 		return nil
 	}
 
-	if err := r.get(ctx); err != nil {
+	_, err := r.get(ctx)
+	if err != nil {
 		// Already gone server side
 		r.client.resources.Remove(r)
 		return err
