@@ -141,7 +141,7 @@ func TestE2EWaitInstanceBusyWaitsOutAnOperation(t *testing.T) {
 
 	const name = "busy-1"
 
-	testInstance(t, conn, project, name, nil)
+	testInstance(t, conn, project, name, "library/alpine:3.21", nil)
 
 	// Fired without waiting, so the lock is held while the call below runs.
 	_, err := conn.UpdateInstanceState(ctx, project, name,

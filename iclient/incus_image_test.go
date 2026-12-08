@@ -82,13 +82,16 @@ func TestIncusImagePullAndCopy(t *testing.T) {
 
 	// Hop A: registry to the cache project. The alias is fully qualified, a
 	// registry having no notion of Docker Hub's implicit library/ prefix.
+	// 3.19 is a digest nothing else in the suite imports: on Incus >= 7.7
+	// before 7.8, importing the same image twice in one run fails the second
+	// import with "already exists in a different format" (lxc/incus#4591).
 	pullCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
 	updates, err := conn.CreateImage(pullCtx, cache, api.ImagesPost{
 		Source: &api.ImagesPostSource{
 			ImageSource: api.ImageSource{
-				Alias:       "library/alpine:latest",
+				Alias:       "library/alpine:3.19",
 				Server:      registry.Addrs[0],
 				Protocol:    registry.Protocol,
 				Certificate: registry.ServerCert,

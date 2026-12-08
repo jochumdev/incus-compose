@@ -27,7 +27,12 @@ func TestIncusExecInstanceRefusesInteractive(t *testing.T) {
 }
 
 // testInstance brings up a container of its own in project, carrying config.
-func testInstance(t *testing.T, conn *Connection, project string, name string, config map[string]string) {
+// testInstance creates and starts a container in project, pulling image from
+// the registry as part of the creation. Every caller must pass its own image:
+// on Incus >= 7.7 before 7.8, importing the same image twice in one run fails
+// the second import with "already exists in a different format"
+// (lxc/incus#4591), because an OCI import regenerates its files per download.
+func testInstance(t *testing.T, conn *Connection, project string, name string, image string, config map[string]string) {
 	t.Helper()
 
 	ctx := t.Context()
@@ -59,7 +64,7 @@ func testInstance(t *testing.T, conn *Connection, project string, name string, c
 		},
 		Source: api.InstanceSource{
 			Type:        "image",
-			Alias:       "library/alpine:latest",
+			Alias:       image,
 			Server:      registry.Addrs[0],
 			Protocol:    registry.Protocol,
 			Certificate: registry.ServerCert,
@@ -104,7 +109,7 @@ func TestIncusExecInstanceAgainstRealIncus(t *testing.T) {
 
 	const name = "exec-1"
 
-	testInstance(t, conn, project, name, nil)
+	testInstance(t, conn, project, name, "library/alpine:3.20", nil)
 
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
