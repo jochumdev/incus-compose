@@ -248,8 +248,8 @@ func (f *logHandler) stopStreams() {
 // projectInstances resolves the project's instance resources for the named
 // services (or all services when none are given), skipping the ones the client
 // cannot hand back.
-func projectInstances(c *client.Client, p *project.Project, services ...string) []*client.Instance {
-	names := p.InstanceNames(c, services...)
+func projectInstances(ctx context.Context, c *client.Client, p *project.Project, services ...string) []*client.Instance {
+	names := p.InstanceNames(ctx, c, services...)
 	instances := make([]*client.Instance, 0, len(names))
 
 	for _, name := range names {
@@ -396,7 +396,7 @@ func newLogsCommand() *cli.Command {
 			defer func() { _ = c.Done() }()
 
 			return logs(ctx, c, logsArgs{
-				Instances: projectInstances(c, p, cmd.Args().Slice()...),
+				Instances: projectInstances(ctx, c, p, cmd.Args().Slice()...),
 				Follow:    cmd.Bool("follow"),
 				Writer:    cmd.Root().Writer,
 			})

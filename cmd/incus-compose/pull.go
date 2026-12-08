@@ -41,7 +41,7 @@ func pull(ctx context.Context, p *project.Project, c *client.Client, args pullAr
 		defer progress.Stop(c)
 	}
 
-	resources, err := p.Resources(c, project.ResourcesScale(args.Scale))
+	resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale))
 	if err != nil {
 		c.LogError("Getting project resources in reCreate", "error", err)
 		return errLogged.Wrap(err)

@@ -215,7 +215,7 @@ func dnsUp(ctx context.Context, p *project.Project, c *client.Client, args dnsUp
 
 	stack := client.NewStack(hc, client.StackWorkers(params.stackWorkers), client.StackFailFast())
 
-	pResources, err := p.Resources(c)
+	pResources, err := p.Resources(ctx, c)
 	if err != nil {
 		c.LogError("Getting the service resources", "error", err)
 		return errLogged.Wrap(err)
@@ -452,7 +452,7 @@ func removeDNSACLs(ctx context.Context, c *client.Client, p *project.Project) er
 		return err
 	}
 
-	pResources, err := p.Resources(c)
+	pResources, err := p.Resources(ctx, c)
 	if err != nil {
 		return err
 	}

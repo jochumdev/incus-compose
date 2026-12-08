@@ -201,7 +201,7 @@ func (c *Client) RegisterDNSWatcher() error {
 				}
 
 				changed = true
-			case ActionStop:
+			case ActionStop, ActionDelete:
 				if needIPs {
 					delete(instances, inst.IncusName())
 					delete(instanceIPs, inst.IncusName())
@@ -209,7 +209,7 @@ func (c *Client) RegisterDNSWatcher() error {
 
 				changed = true
 			default:
-				// ActionDelete does not affect DNS registration.
+				// Other actions do not affect DNS registration.
 			}
 
 			if !changed {

@@ -75,7 +75,7 @@ func loadProject(ctx context.Context, cmd *cli.Command, opts ...client.EnsurePro
 // serviceInstance resolves a compose service and replica index to its ensured
 // instance.
 func serviceInstance(ctx context.Context, c *client.Client, p *project.Project, service string, index int) (*client.Instance, error) {
-	allResources, err := p.Resources(c)
+	allResources, err := p.Resources(ctx, c)
 	if err != nil {
 		c.LogError("Getting project resources", "error", err)
 		return nil, errLogged.Wrap(err)

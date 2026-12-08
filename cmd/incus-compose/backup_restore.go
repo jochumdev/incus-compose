@@ -103,7 +103,7 @@ func newBackupRestoreCommand() *cli.Command {
 
 			backupConfig.Timestamp = m.Timestamp
 
-			resources, err := p.Resources(c)
+			resources, err := p.Resources(ctx, c)
 			if err != nil {
 				c.LogError("Getting project resources", "error", err)
 				return errLogged.Wrap(err)
@@ -237,7 +237,7 @@ func restorableVolumes(m backupManifest, resources map[string][]client.Resource,
 
 // runningInstances returns the in-scope instances that are still up.
 func runningInstances(ctx context.Context, p *project.Project, c *client.Client, services []string) ([]string, error) {
-	resources, err := p.Resources(c)
+	resources, err := p.Resources(ctx, c)
 	if err != nil {
 		return nil, err
 	}

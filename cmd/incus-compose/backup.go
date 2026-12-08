@@ -246,7 +246,7 @@ func newBackupCreateCommand() *cli.Command {
 				c.WarnError(sc.Close, "Failed to close the metadata lock sFTP connection")
 			}()
 
-			resources, err := p.Resources(c)
+			resources, err := p.Resources(ctx, c)
 			if err != nil {
 				c.LogError("Getting project resources", "error", err)
 				return errLogged.Wrap(err)

@@ -109,7 +109,7 @@ func TestIncusConsoleInstanceAgainstRealIncus(t *testing.T) {
 
 	// Something that keeps writing, so the assertion below cannot pass on an
 	// instance that produced nothing.
-	testInstance(t, conn, project, name, map[string]string{
+	testInstance(t, conn, project, name, "library/alpine:3.22", map[string]string{
 		"oci.entrypoint": "sh -c 'while true; do echo iclient-console-marker; sleep 1; done'",
 	})
 

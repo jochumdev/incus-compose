@@ -49,7 +49,7 @@ func stop(ctx context.Context, p *project.Project, c *client.Client, args stopAr
 		return errLogged.Wrap(err)
 	}
 
-	resources, err := p.Resources(c)
+	resources, err := p.Resources(ctx, c)
 	if err != nil {
 		c.LogError("Getting project resources in reCreate", "error", err)
 		return errLogged.Wrap(err)

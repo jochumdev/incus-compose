@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/adrg/xdg"
 	"github.com/compose-spec/compose-go/v2/cli"
@@ -25,6 +26,8 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/compose-spec/compose-go/v2/utils"
 	"github.com/dominikbraun/graph"
+	incusApi "github.com/lxc/incus/v7/shared/api"
+	"github.com/lxc/incus/v7/shared/util"
 
 	"github.com/lxc/incus-compose/client"
 	"github.com/lxc/incus-compose/shared"
@@ -483,9 +486,20 @@ func (p *Project) Load(ctx context.Context, opts ...LoadOption) (*Project, error
 
 // InstanceNames returns the Incus instance names for the named services, or all
 // services when none are given.
-func (p *Project) InstanceNames(c *client.Client, services ...string) []string {
+func (p *Project) InstanceNames(ctx context.Context, c *client.Client, services ...string) []string {
 	if len(services) == 0 {
 		services = p.ServiceNames()
+	}
+
+	var existing []incusApi.InstanceFull
+	if c != nil {
+		conn, err := c.Connection()
+		if err == nil {
+			list, lErr := conn.GetInstances(ctx, c.IncusProject(), nil)
+			if lErr == nil {
+				existing = list
+			}
+		}
 	}
 
 	seen := make(map[string]struct{}, len(services))
@@ -516,20 +530,29 @@ func (p *Project) InstanceNames(c *client.Client, services ...string) []string {
 			}
 		}
 
-		if c != nil {
-			for {
-				exists, err := c.InstanceExists(instanceName(service, replicas+1, replicas+1))
-				if err != nil || !exists {
-					break
-				}
-
-				replicas++
-			}
-		}
-
+		desiredNames := make(map[string]struct{}, replicas)
 		for i := 1; i <= replicas; i++ {
-			names = append(names, instanceName(service, i, replicas))
+			name := instanceName(service, i, replicas)
+			names = append(names, name)
+			desiredNames[client.SanitizeIncusName(name, -1)] = struct{}{}
 		}
+
+		var extra []string
+		for _, inst := range existing {
+			if inst.Config[ServiceLabelKey] != service.Name || util.IsTrue(inst.Config[OneOffKey]) {
+				continue
+			}
+
+			_, ok := desiredNames[inst.Name]
+			if ok {
+				continue
+			}
+
+			extra = append(extra, inst.Name)
+		}
+
+		slices.Sort(extra)
+		names = append(names, extra...)
 	}
 
 	return names
@@ -601,7 +624,7 @@ func (p *Project) ServiceOrder(reverse bool) ([]string, error) {
 }
 
 // Resources converts the compose project services to client resources.
-func (p *Project) Resources(c *client.Client, opts ...ResourcesOption) (map[string][]client.Resource, error) {
+func (p *Project) Resources(ctx context.Context, c *client.Client, opts ...ResourcesOption) (map[string][]client.Resource, error) {
 	options := &ResourcesOptions{}
 	for _, o := range opts {
 		o(options)
@@ -623,6 +646,15 @@ func (p *Project) Resources(c *client.Client, opts ...ResourcesOption) (map[stri
 	options.noAutoVolumes = p.ClientConfig.NoAutoVolumes
 	options.uplink = p.ClientConfig.Network.Uplink
 	options.noDNS = p.ClientConfig.DNS.Disabled
+
+	var existing []incusApi.InstanceFull
+	conn, err := c.Connection()
+	if err == nil {
+		list, lErr := conn.GetInstances(ctx, c.IncusProject(), nil)
+		if lErr == nil {
+			existing = list
+		}
+	}
 
 	result := map[string][]client.Resource{}
 
@@ -659,22 +691,8 @@ func (p *Project) Resources(c *client.Client, opts ...ResourcesOption) (map[stri
 			}
 		}
 
-		// Discover existing instances above the desired count so they can be
-		// reconciled away (highest index first) during Ensure. A one-off is not
-		// one of the service's instances, so it reconciles nothing.
-		scale := desired
-		for options.oneOff == nil || options.oneOff.Service != service.Name {
-			instanceName := fmt.Sprintf("%s-%d", service.Name, scale+1)
-			ok, err := c.InstanceExists(instanceName)
-			if !ok || err != nil {
-				break
-			}
-
-			scale++
-		}
-
-		instances := []*client.Instance{}
-		for i := 1; i <= scale; i++ {
+		desiredNames := make(map[string]struct{}, desired)
+		for i := 1; i <= desired; i++ {
 			replicaOpts := *options
 			if i <= len(targets) {
 				replicaOpts.target = targets[i-1]
@@ -682,7 +700,7 @@ func (p *Project) Resources(c *client.Client, opts ...ResourcesOption) (map[stri
 				replicaOpts.target = c.Global().ServerName()
 			}
 
-			instance, instanceResources, err := serviceToInstance(c, p.Project, service.Name, &replicaOpts, i, scale)
+			instance, instanceResources, err := serviceToInstance(c, p.Project, service.Name, &replicaOpts, i, desired)
 			if err != nil {
 				errs = errors.Join(errs, err)
 				continue
@@ -690,17 +708,48 @@ func (p *Project) Resources(c *client.Client, opts ...ResourcesOption) (map[stri
 
 			result[service.Name] = append(result[service.Name], instance)
 			result[service.Name] = append(result[service.Name], instanceResources...)
-
-			instances = append(instances, instance)
+			desiredNames[instance.IncusName()] = struct{}{}
 		}
 
-		// Reconcile down: instances beyond the desired count are marked for
-		// deletion (highest index first) and torn down during Ensure.
-		if len(instances) > desired {
-			slices.Reverse(instances)
+		// Discover existing surplus instances for this service (including across
+		// non-contiguous gaps) and mark them for deletion (highest name first)
+		// during Ensure. A one-off is not one of the service's instances, so it
+		// reconciles nothing.
+		if options.oneOff == nil || options.oneOff.Service != service.Name {
+			var surplusNames []string
+			for _, inst := range existing {
+				if inst.Config[ServiceLabelKey] != service.Name || util.IsTrue(inst.Config[OneOffKey]) {
+					continue
+				}
 
-			for idx := range len(instances) - desired {
-				instances[idx].MarkDelete()
+				_, ok := desiredNames[inst.Name]
+				if ok {
+					continue
+				}
+
+				surplusNames = append(surplusNames, inst.Name)
+			}
+
+			slices.SortFunc(surplusNames, func(a, b string) int {
+				return strings.Compare(b, a)
+			})
+
+			for _, name := range surplusNames {
+				res, err := c.Resource(client.KindInstance, name, &client.InstanceConfig{
+					ServiceName: service.Name,
+				})
+				if err != nil {
+					errs = errors.Join(errs, err)
+					continue
+				}
+
+				surplus, ok := res.(*client.Instance)
+				if !ok {
+					continue
+				}
+
+				surplus.MarkDelete()
+				result[service.Name] = append(result[service.Name], surplus)
 			}
 		}
 	}
