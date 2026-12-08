@@ -427,7 +427,7 @@ services:
 	}
 
 	c := client.NewOfflineClient(t.Context(), "shop")
-	res, err := p.Resources(c)
+	res, err := p.Resources(t.Context(), c)
 	require.NoError(t, err)
 
 	instances := res["web"]

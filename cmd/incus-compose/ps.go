@@ -69,7 +69,7 @@ func newPsCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			resources, err := p.Resources(c)
+			resources, err := p.Resources(ctx, c)
 			if err != nil {
 				c.LogError("Getting project resources in reCreate", "error", err)
 				return errLogged.Wrap(err)

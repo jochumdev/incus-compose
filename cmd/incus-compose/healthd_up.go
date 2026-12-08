@@ -170,7 +170,7 @@ func healthdUp(ctx context.Context, p *project.Project, c *client.Client, args h
 	stack := client.NewStack(hc, client.StackWorkers(params.stackWorkers), client.StackFailFast())
 
 	// Either sidecar may attach to a network of ours, so those come up first.
-	pResources, err := p.Resources(c)
+	pResources, err := p.Resources(ctx, c)
 	if err != nil {
 		c.LogError("Getting the service resources", "error", err)
 		return errLogged.Wrap(err)

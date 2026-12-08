@@ -1089,7 +1089,7 @@ func TestResourcesNetworkDriverFallsBackToBridgeWithout75Extension(t *testing.T)
 	p.ClientConfig.Network.Driver = "ovn"
 	p.ClientConfig.Network.Uplink = "incusbr0"
 
-	res, err := p.Resources(offlineClient)
+	res, err := p.Resources(t.Context(), offlineClient)
 	require.NoError(t, err)
 	assert.NotEmpty(t, res)
 	assert.Equal(t, "bridge", p.ClientConfig.Network.Driver)
@@ -1113,7 +1113,7 @@ func TestResourcesNetworkDriverFallsBackToBridgeWithout75Extension(t *testing.T)
 		}
 		p.ClientConfig.Network.Driver = "auto"
 
-		res, err := p.Resources(offlineClient)
+		res, err := p.Resources(t.Context(), offlineClient)
 		require.NoError(t, err)
 		assert.NotEmpty(t, res)
 		assert.Equal(t, "bridge", p.ClientConfig.Network.Driver)
@@ -1130,7 +1130,7 @@ func TestInstanceNames(t *testing.T) {
 
 		p, err := New().Load(ctx, LoadWorkingDir(fixturePath("simple")))
 		require.NoError(t, err)
-		assert.Equal(t, []string{"web-1"}, p.InstanceNames(nil))
+		assert.Equal(t, []string{"web-1"}, p.InstanceNames(t.Context(), nil))
 	})
 
 	t.Run("container_name", func(t *testing.T) {
@@ -1138,7 +1138,7 @@ func TestInstanceNames(t *testing.T) {
 
 		p, err := New().Load(ctx, LoadWorkingDir(fixturePath("with-container-name")))
 		require.NoError(t, err)
-		assert.Equal(t, []string{"my-nginx"}, p.InstanceNames(nil))
+		assert.Equal(t, []string{"my-nginx"}, p.InstanceNames(t.Context(), nil))
 	})
 
 	t.Run("replicas and service filter", func(t *testing.T) {
@@ -1146,10 +1146,10 @@ func TestInstanceNames(t *testing.T) {
 
 		p, err := New().Load(ctx, LoadWorkingDir(fixturePath("scale")))
 		require.NoError(t, err)
-		assert.Equal(t, []string{"web-1", "web-2", "web2-1"}, p.InstanceNames(nil))
-		assert.Equal(t, []string{"web2-1"}, p.InstanceNames(nil, "web2"))
-		assert.Equal(t, []string{"web2-1", "web-1", "web-2"}, p.InstanceNames(nil, "web2", "web", "web2"))
-		assert.Empty(t, p.InstanceNames(nil, "unknown"))
+		assert.Equal(t, []string{"web-1", "web-2", "web2-1"}, p.InstanceNames(t.Context(), nil))
+		assert.Equal(t, []string{"web2-1"}, p.InstanceNames(t.Context(), nil, "web2"))
+		assert.Equal(t, []string{"web2-1", "web-1", "web-2"}, p.InstanceNames(t.Context(), nil, "web2", "web", "web2"))
+		assert.Empty(t, p.InstanceNames(t.Context(), nil, "unknown"))
 	})
 }
 

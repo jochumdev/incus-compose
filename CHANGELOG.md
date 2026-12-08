@@ -15,6 +15,12 @@ form.
 
 ### Added
 
+- `up` warns when orphaned incus-compose-managed service instances exist in the
+  project, and `up --remove-orphans` / `down --remove-orphans` stop and delete
+  them (clearing bridge DNS records while leaving unmanaged instances, sidecars,
+  one-offs, temp instances, and persistent volumes untouched). (by @jochumdev,
+  #318)
+
 - `ls` lists incus-compose-managed projects on the target Incus server without
   requiring a local `compose.yaml`, supporting `-a`/`--all`, `-q`/`--quiet`,
   `--format` (`table` or `json`), and `--filter name=<pattern>`. (by @jochumdev,
@@ -31,6 +37,11 @@ form.
   (by @tallica)
 
 ### Fixed
+
+- `up`, `down` and `logs` now reach scaled service replicas past a gap in the
+  numbering (e.g. `web-3` when `web-2` was deleted manually), so a downscale
+  reconciles them away and `down` removes them, instead of silently missing
+  them. (by @jochumdev, #318)
 
 - Copying cached images into projects no longer leaks unused image secret
   tokens, which hit Incus 7.7's per-project cap of 64 pending tokens with

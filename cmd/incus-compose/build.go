@@ -49,7 +49,7 @@ func newBuildCommand() *cli.Command {
 			}
 			defer c.WarnError(c.Done, "Failure during Client.Done()")
 
-			allResources, err := p.Resources(c)
+			allResources, err := p.Resources(ctx, c)
 			if err != nil {
 				c.LogError("Getting project resources in reCreate", "error", err)
 				return errLogged.Wrap(err)

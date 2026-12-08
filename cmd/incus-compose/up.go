@@ -147,6 +147,11 @@ func newUpCommand() *cli.Command {
 				Usage:   `Allow multi-replica deployments on a cluster even when the storage pool is not shared`,
 				Sources: cli.EnvVars("INCUS_COMPOSE_ALLOW_LOCAL_STORAGE"),
 			},
+			&cli.BoolFlag{
+				Name:    "remove-orphans",
+				Usage:   "Remove containers for services not defined in the Compose file",
+				Sources: cli.EnvVars("INCUS_COMPOSE_REMOVE_ORPHANS"),
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			noColor := noColor(ctx)
@@ -294,19 +299,20 @@ func newUpCommand() *cli.Command {
 
 			if recreate {
 				err = down(ctx, p, rc, downArgs{
-					Project:    cmd.Bool("project"),
-					Volumes:    false,
-					Images:     false,
-					Timeout:    cmd.Duration("timeout"),
-					NoDeps:     downNoDeps,
-					NoNetworks: len(downServices) != 0,
-					Services:   downServices,
-					Workers:    cmd.Root().Int("workers"),
-					Debug:      cmd.Root().Bool("debug"),
-					Scale:      scale,
-					Writer:     cmd.Root().Writer,
-					Reverse:    true,
-					NoHealthd:  !usesHealthd,
+					Project:       cmd.Bool("project"),
+					Volumes:       false,
+					Images:        false,
+					Timeout:       cmd.Duration("timeout"),
+					NoDeps:        downNoDeps,
+					NoNetworks:    len(downServices) != 0,
+					Services:      downServices,
+					Workers:       cmd.Root().Int("workers"),
+					Debug:         cmd.Root().Bool("debug"),
+					Scale:         scale,
+					Writer:        cmd.Root().Writer,
+					Reverse:       true,
+					NoHealthd:     !usesHealthd,
+					RemoveOrphans: cmd.Bool("remove-orphans"),
 
 					// A delete that failed here must not look like success: the
 					// ensure below would accept the surviving instance and exit 0.
@@ -402,7 +408,7 @@ func newUpCommand() *cli.Command {
 				defer progress.Stop(c)
 			}
 
-			resources, err := p.Resources(c, project.ResourcesScale(scale))
+			resources, err := p.Resources(ctx, c, project.ResourcesScale(scale))
 			if err != nil {
 				c.LogError("Getting project resources in reCreate", "error", err)
 				return errLogged.Wrap(err)
@@ -433,6 +439,28 @@ func newUpCommand() *cli.Command {
 			if err != nil {
 				c.LogError("Ensuring resources", "error", err)
 				return errLogged.Wrap(err)
+			}
+
+			orphans, err := findOrphanInstances(ctx, c, resources)
+			if err != nil {
+				c.LogWarn("Listing orphaned instances", "error", err)
+			} else if len(orphans) > 0 {
+				if cmd.Bool("remove-orphans") {
+					err = removeOrphanInstances(ctx, c, orphans, cmd.Root().Int("workers"), cmd.Duration("timeout"))
+					if err != nil {
+						c.LogError("Removing orphaned instances", "error", err)
+						return errLogged.Wrap(err)
+					}
+				} else {
+					orphanNames := make([]string, len(orphans))
+					for i, o := range orphans {
+						orphanNames[i] = o.Name
+					}
+					c.LogWarn(
+						fmt.Sprintf("Found orphan instances (%s) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up.", strings.Join(orphanNames, ", ")),
+						"orphans", orphanNames,
+					)
+				}
 			}
 
 			// A replaced image only reaches an instance created from it again,
@@ -510,7 +538,7 @@ func newUpCommand() *cli.Command {
 			defer stopNotify()
 
 			_ = logs(logsCtx, c, logsArgs{
-				Instances: projectInstances(c, p, slices.Sorted(maps.Keys(myResources))...),
+				Instances: projectInstances(ctx, c, p, slices.Sorted(maps.Keys(myResources))...),
 				Follow:    true,
 				Writer:    cmd.Root().Writer,
 			})
@@ -792,7 +820,7 @@ func recreateStaleInstances(ctx context.Context, p *project.Project, c *client.C
 
 		// Delete drops them from the client, so Start below runs on
 		// the resources this rebuild registers rather than the dead ones.
-		resources, err := p.Resources(c, project.ResourcesScale(args.Scale))
+		resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale))
 		if err != nil {
 			c.LogError("Getting project resources after the teardown", "error", err)
 			return nil, nil, errLogged.Wrap(err)

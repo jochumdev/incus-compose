@@ -117,7 +117,7 @@ func newBackupVerifyCommand() *cli.Command {
 				})
 			}
 
-			current, err := projectVolumeNames(p, c)
+			current, err := projectVolumeNames(ctx, p, c)
 			if err != nil {
 				c.LogError("Listing the project volumes", "error", err)
 				return errLogged.Wrap(err)
@@ -183,8 +183,8 @@ func backupVerifyDrift(m backupManifest, current []string) []backupVerifyResult 
 
 // projectVolumeNames returns the Incus names of the volumes the compose file
 // declares right now.
-func projectVolumeNames(p *project.Project, c *client.Client) ([]string, error) {
-	resources, err := p.Resources(c)
+func projectVolumeNames(ctx context.Context, p *project.Project, c *client.Client) ([]string, error) {
+	resources, err := p.Resources(ctx, c)
 	if err != nil {
 		return nil, err
 	}

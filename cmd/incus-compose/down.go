@@ -15,20 +15,21 @@ import (
 )
 
 type downArgs struct {
-	Project    bool
-	Volumes    bool
-	Images     bool
-	Timeout    time.Duration
-	NoDeps     bool
-	NoNetworks bool
-	Services   []string
-	Workers    int
-	Debug      bool
-	Scale      map[string]int
-	Writer     io.Writer
-	Reverse    bool
-	NoHealthd  bool
-	NoDNS      bool
+	Project       bool
+	Volumes       bool
+	Images        bool
+	Timeout       time.Duration
+	NoDeps        bool
+	NoNetworks    bool
+	Services      []string
+	Workers       int
+	Debug         bool
+	Scale         map[string]int
+	Writer        io.Writer
+	Reverse       bool
+	NoHealthd     bool
+	NoDNS         bool
+	RemoveOrphans bool
 
 	// ReportErrors makes down return a teardown failure instead of only logging
 	// it. `up --recreate` sets it, because it calls down() before the ensure
@@ -64,7 +65,7 @@ func down(ctx context.Context, p *project.Project, c *client.Client, args downAr
 		return errLogged.Wrap(err)
 	}
 
-	resources, err := p.Resources(c, project.ResourcesScale(args.Scale))
+	resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale))
 	if err != nil {
 		c.LogError("Getting project resources in reCreate", "error", err)
 		return errLogged.Wrap(err)
@@ -117,6 +118,20 @@ func down(ctx context.Context, p *project.Project, c *client.Client, args downAr
 		dc, d, err := dnsResolve(p, c)
 		if err == nil && dc.IncusProject() == c.IncusProject() {
 			stack.Add(d)
+		}
+	}
+
+	if args.RemoveOrphans {
+		orphans, err := findOrphanInstances(ctx, c, resources)
+		if err != nil {
+			c.LogWarn("Listing orphaned instances", "error", err)
+		} else if len(orphans) > 0 {
+			orphanRes, err := orphanResources(c, orphans)
+			if err != nil {
+				c.LogWarn("Preparing orphaned instances", "error", err)
+			} else {
+				stack.Add(orphanRes...)
+			}
 		}
 	}
 
@@ -251,6 +266,11 @@ func newDownCommand() *cli.Command {
 				Usage:   "Scale SERVICE to NUM instances (service=num)",
 				Sources: cli.EnvVars("INCUS_COMPOSE_SCALE"),
 			},
+			&cli.BoolFlag{
+				Name:    "remove-orphans",
+				Usage:   "Remove containers for services not defined in the Compose file",
+				Sources: cli.EnvVars("INCUS_COMPOSE_REMOVE_ORPHANS"),
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			globalClient, err := clientFromContext(ctx)
@@ -316,20 +336,21 @@ func newDownCommand() *cli.Command {
 			}
 
 			return down(ctx, p, c, downArgs{
-				Project:    cmd.Bool("project"),
-				Volumes:    cmd.Bool("volumes"),
-				Images:     cmd.Bool("images") || cmd.String("rmi") == "local" || cmd.String("rmi") == "all",
-				Timeout:    cmd.Duration("timeout"),
-				NoDeps:     cmd.Bool("no-deps"),
-				NoNetworks: cmd.Bool("no-networks"),
-				Services:   cmd.Args().Slice(),
-				Workers:    cmd.Root().Int("workers"),
-				Debug:      cmd.Root().Bool("debug"),
-				Scale:      parseScale(cmd.StringSlice("scale")),
-				Writer:     cmd.Root().Writer,
-				Reverse:    true,
-				NoHealthd:  !usesHealthd,
-				NoDNS:      !usesDNS,
+				Project:       cmd.Bool("project"),
+				Volumes:       cmd.Bool("volumes"),
+				Images:        cmd.Bool("images") || cmd.String("rmi") == "local" || cmd.String("rmi") == "all",
+				Timeout:       cmd.Duration("timeout"),
+				NoDeps:        cmd.Bool("no-deps"),
+				NoNetworks:    cmd.Bool("no-networks"),
+				Services:      cmd.Args().Slice(),
+				Workers:       cmd.Root().Int("workers"),
+				Debug:         cmd.Root().Bool("debug"),
+				Scale:         parseScale(cmd.StringSlice("scale")),
+				Writer:        cmd.Root().Writer,
+				Reverse:       true,
+				NoHealthd:     !usesHealthd,
+				NoDNS:         !usesDNS,
+				RemoveOrphans: cmd.Bool("remove-orphans"),
 			})
 		},
 	}

@@ -87,7 +87,7 @@ func plannedNetworkNames(ctx context.Context, t *testing.T, projectName, compose
 	require.NoError(t, err)
 
 	c := client.NewOfflineClient(ctx, testlib.ProjectName(projectName))
-	allResources, err := p.Resources(c)
+	allResources, err := p.Resources(ctx, c)
 	require.NoError(t, err)
 
 	names := []string{}

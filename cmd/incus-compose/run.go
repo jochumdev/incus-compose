@@ -113,7 +113,7 @@ func run(ctx context.Context, p *project.Project, c *client.Client, args runArgs
 		return errLogged.Wrap(err)
 	}
 
-	resources, err := p.Resources(c, project.ResourcesOneOff(oneOff))
+	resources, err := p.Resources(ctx, c, project.ResourcesOneOff(oneOff))
 	if err != nil {
 		c.LogError("Getting project resources", "error", err)
 		return errLogged.Wrap(err)

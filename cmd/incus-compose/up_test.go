@@ -252,7 +252,7 @@ services:
 	require.NoError(t, err)
 
 	c := client.NewOfflineClient(t.Context(), "default")
-	resources, err := p.Resources(c)
+	resources, err := p.Resources(t.Context(), c)
 	require.NoError(t, err)
 
 	var inst *client.Instance
