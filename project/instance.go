@@ -1030,6 +1030,25 @@ func ensureProjectNetwork(c *client.Client, p *types.Project, name, serviceName,
 		}
 	}
 
+	// An external network that Incus manages carries its own gateway in
+	// ipv4.address / ipv6.address; use it when the compose file names none.
+	if netConfig.External && !networkDef.Internal && (gateway4 == "none" || gateway6 == "none") {
+		live, err := network.LookupExternal()
+		if err == nil {
+			ip, _, err := net.ParseCIDR(live["ipv4.address"])
+			if gateway4 == "none" && err == nil {
+				gateway4 = ip.String()
+				netConfig.Extensions["ipv4.address"] = live["ipv4.address"]
+			}
+
+			ip, _, err = net.ParseCIDR(live["ipv6.address"])
+			if gateway6 == "none" && err == nil {
+				gateway6 = ip.String()
+				netConfig.Extensions["ipv6.address"] = live["ipv6.address"]
+			}
+		}
+	}
+
 	return network, netConfig, gateway4, gateway6, nil
 }
 

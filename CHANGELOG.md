@@ -38,6 +38,11 @@ form.
 
 ### Fixed
 
+- A static `ipv4_address` or `ipv6_address` on an `external: true` network that
+  Incus manages no longer needs the network's subnet repeated in the compose
+  file: the gateway is read from the network's own `ipv4.address` /
+  `ipv6.address`. (by @lrdecoder, #311)
+
 - `up`, `down` and `logs` now reach scaled service replicas past a gap in the
   numbering (e.g. `web-3` when `web-2` was deleted manually), so a downscale
   reconciles them away and `down` removes them, instead of silently missing
