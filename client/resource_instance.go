@@ -151,6 +151,9 @@ type InstanceConfig struct {
 	// is nil.
 	User string
 
+	// GroupAdd is the Compose `group_add` list of numeric supplementary GIDs.
+	GroupAdd []string
+
 	// Target is the cluster member or @group to place the instance on.
 	Target string
 
@@ -647,6 +650,30 @@ func (r *Instance) ensured() error {
 func (r *Instance) create(ctx context.Context, opts ...Option) error {
 	options := NewOptions(opts...)
 
+	var groupIDs []string
+	if len(r.Config.GroupAdd) > 0 {
+		if r.Config.Type == incusApi.InstanceTypeVM {
+			return fmt.Errorf("group_add is not supported for virtual machines")
+		}
+
+		groupIDs = make([]string, 0, len(r.Config.GroupAdd))
+		seen := make(map[string]bool, len(r.Config.GroupAdd))
+		for _, groupID := range r.Config.GroupAdd {
+			id, err := strconv.ParseUint(groupID, 10, 32)
+			if err != nil {
+				return fmt.Errorf("invalid group_add GID %q: must be an unsigned 32-bit integer", groupID)
+			}
+
+			normalized := strconv.FormatUint(id, 10)
+			if seen[normalized] {
+				continue
+			}
+
+			seen[normalized] = true
+			groupIDs = append(groupIDs, normalized)
+		}
+	}
+
 	// Can't create an instance without an image
 	if r.Config.Image == "" {
 		return ErrImageRequired
@@ -861,6 +888,27 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 	// Copy users project / x-incus config.
 	// This is after all our configs so we allow users to override it.
 	maps.Copy(config, r.Config.Extensions)
+
+	if len(groupIDs) > 0 {
+		raw := config["raw.lxc"]
+		hasInitGroups := false
+		for _, line := range strings.Split(raw, "\n") {
+			key, _, hasValue := strings.Cut(line, "=")
+			if hasValue && strings.TrimSpace(key) == "lxc.init.groups" {
+				hasInitGroups = true
+				break
+			}
+		}
+
+		if !hasInitGroups {
+			if raw != "" && !strings.HasSuffix(raw, "\n") {
+				raw += "\n"
+			}
+
+			raw += "lxc.init.groups = " + strings.Join(groupIDs, ",") + "\n"
+			config["raw.lxc"] = raw
+		}
+	}
 
 	// Shim https://github.com/lxc/incus/pull/4128
 	// The key exists only in LXC >= 7.0 (environment_runtime_hooks); older LXC

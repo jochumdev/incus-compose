@@ -1043,6 +1043,24 @@ func TestServiceToInstanceUser(t *testing.T) {
 	})
 }
 
+func TestServiceToInstanceGroupAdd(t *testing.T) {
+	t.Parallel()
+
+	c := client.NewOfflineClient(t.Context(), "test")
+	service := types.ServiceConfig{
+		Name: "web",
+		ContainerSpec: types.ContainerSpec{
+			Image:    "docker.io/nginx:alpine",
+			GroupAdd: []string{"12345", "23456"},
+		},
+	}
+	p := &types.Project{Services: types.Services{"web": service}}
+
+	inst, _, err := serviceToInstance(c, p, "web", &ResourcesOptions{}, 1, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"12345", "23456"}, inst.Config.GroupAdd)
+}
+
 func TestServiceToInstanceWorkingDir(t *testing.T) {
 	t.Parallel()
 

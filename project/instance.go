@@ -384,6 +384,7 @@ func serviceToInstance(c *client.Client, p *types.Project, serviceName string, o
 		Dependencies:  instanceDependencyWaits(c, p, service, options),
 		Entrypoint:    service.Entrypoint,
 		Command:       service.Command,
+		GroupAdd:      service.GroupAdd,
 		User:          service.User,
 		WorkingDir:    service.WorkingDir,
 		Target:        target,
