@@ -23,10 +23,11 @@ import (
 
 func newUpCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "up",
-		Usage:     "Create and start containers",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "up",
+		Usage:         "Create and start containers",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "recreate",

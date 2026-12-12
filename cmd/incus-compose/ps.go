@@ -22,10 +22,11 @@ import (
 // Mirrors docker-compose ps semantics (instances-only, -a, -q, --services, format table/json).
 func newPsCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "ps",
-		Usage:     "List containers (instances)",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "ps",
+		Usage:         "List containers (instances)",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "all",

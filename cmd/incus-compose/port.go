@@ -126,10 +126,11 @@ func psPorts(devices map[string]map[string]string) []string {
 // newPortCommand implements `incus-compose port` similar to `docker compose port`.
 func newPortCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "port",
-		Usage:     "Print the host binding of a published port",
-		Category:  "compose",
-		ArgsUsage: "SERVICE PRIVATE_PORT",
+		Name:          "port",
+		Usage:         "Print the host binding of a published port",
+		Category:      "compose",
+		ArgsUsage:     "SERVICE PRIVATE_PORT",
+		ShellComplete: completeServiceFirst,
 		Flags: []cli.Flag{
 			&cli.IntFlag{
 				Name:    "index",
@@ -198,10 +199,11 @@ func newPortCommand() *cli.Command {
 // incus-compose extension without a `docker compose` counterpart.
 func newPortForwardCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "port-forward",
-		Usage:     "Forward a local TCP port into an instance",
-		Category:  "extensions",
-		ArgsUsage: "SERVICE TARGET_PORT [LISTEN_PORT]",
+		Name:          "port-forward",
+		Usage:         "Forward a local TCP port into an instance",
+		Category:      "extensions",
+		ArgsUsage:     "SERVICE TARGET_PORT [LISTEN_PORT]",
+		ShellComplete: completeServiceFirst,
 		Flags: []cli.Flag{
 			&cli.IntFlag{
 				Name:    "index",

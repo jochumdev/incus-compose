@@ -174,9 +174,10 @@ func pickBackupManifest(manifests []backupManifest, timestamp string) (backupMan
 
 func newBackupCreateCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "create",
-		Usage:     "Create a backup of project volumes",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "create",
+		Usage:         "Create a backup of project volumes",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "name",

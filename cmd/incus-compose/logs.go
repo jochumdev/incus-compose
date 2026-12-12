@@ -361,10 +361,11 @@ func logs(ctx context.Context, c *client.Client, args logsArgs) error {
 
 func newLogsCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "logs",
-		Usage:     "View output from containers",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "logs",
+		Usage:         "View output from containers",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "follow",

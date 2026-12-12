@@ -106,10 +106,11 @@ func newPauseCommand(action client.Action) *cli.Command {
 	}
 
 	return &cli.Command{
-		Name:      name,
-		Usage:     usage,
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          name,
+		Usage:         usage,
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "with-deps",

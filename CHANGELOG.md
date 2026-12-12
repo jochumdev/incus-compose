@@ -15,6 +15,10 @@ form.
 
 ### Added
 
+- Shell completion for bash, zsh, fish and Powershell:
+  `incus-compose completion <shell>` prints the script to source, which
+  completes commands, flags and the project's service names. (by @jochumdev)
+
 - `up` warns when orphaned incus-compose-managed service instances exist in the
   project, and `up --remove-orphans` / `down --remove-orphans` stop and delete
   them (clearing bridge DNS records while leaving unmanaged instances, sidecars,
@@ -37,6 +41,10 @@ form.
   (by @tallica)
 
 ### Fixed
+
+- `version`, `config` and `incus` no longer need a reachable Incus remote; the
+  lookup that was meant to skip the connection never matched, so an unreachable
+  remote failed them before they ran. (by @jochumdev)
 
 - `up`, `down` and `logs` now reach scaled service replicas past a gap in the
   numbering (e.g. `web-3` when `web-2` was deleted manually), so a downscale

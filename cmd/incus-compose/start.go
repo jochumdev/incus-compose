@@ -141,10 +141,11 @@ func start(ctx context.Context, p *project.Project, c *client.Client, args start
 //nolint:dupl // mirrors newStopCommand's shape intentionally; both are thin lifecycle-command wrappers around start()/stop().
 func newStartCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "start",
-		Usage:     "Start stopped services",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "start",
+		Usage:         "Start stopped services",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.DurationFlag{
 				Name:    "timeout",

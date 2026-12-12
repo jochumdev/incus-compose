@@ -170,10 +170,11 @@ func refreshImages(ctx context.Context, c *client.Client, resources []client.Res
 
 func newPullCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "pull",
-		Usage:     "Pull service images",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "pull",
+		Usage:         "Pull service images",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "ignore-buildable",

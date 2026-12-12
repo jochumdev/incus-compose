@@ -39,6 +39,11 @@ const toolsVolume = "incus-compose-tools"
 const toolsMount = "/incus-compose-tools"
 const defaultSleepImage = "ghcr.io/lxc/incus-compose/ic-sleep:{version}"
 
+// shellCompletionFlag is what urfave/cli's completion scripts append to a
+// request. The library strips it before Before runs, so os.Args is the only
+// place it is still visible.
+const shellCompletionFlag = "--generate-shell-completion"
+
 type noColorKey struct{}
 
 // errLogged is an internal sentinel error, return it to silence the error but exit 1.
@@ -146,6 +151,114 @@ func buildLoadOptions(cmd *cli.Command) []project.LoadOption {
 	}
 
 	return loadOpts
+}
+
+// completeService prints the project's service names for a command whose
+// positional arguments are all services.
+func completeService(ctx context.Context, cmd *cli.Command) {
+	args := cmd.Args().Slice()
+
+	// A trailing word with a dash in front is asking for flags, not services.
+	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+		cli.DefaultCompleteWithFlags(ctx, cmd)
+		return
+	}
+
+	printServices(cmd, serviceNames(ctx, cmd), args, "")
+}
+
+// completeServiceFirst prints the project's service names for a command
+// whose first argument is the service: exec, run, port and port-forward
+// follow it with words that are not.
+func completeServiceFirst(ctx context.Context, cmd *cli.Command) {
+	args := cmd.Args().Slice()
+
+	// A trailing word with a dash in front is asking for flags, not services.
+	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+		cli.DefaultCompleteWithFlags(ctx, cmd)
+		return
+	}
+
+	// The word being completed is the first argument exactly when nothing
+	// precedes it.
+	if len(args) > 0 {
+		return
+	}
+
+	printServices(cmd, serviceNames(ctx, cmd), args, "")
+}
+
+// completeServiceAfterFirst prints the project's service names for a
+// command whose arguments are services past the first: `backup restore`
+// takes a timestamp and then services.
+func completeServiceAfterFirst(ctx context.Context, cmd *cli.Command) {
+	args := cmd.Args().Slice()
+
+	// A trailing word with a dash in front is asking for flags, not services.
+	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+		cli.DefaultCompleteWithFlags(ctx, cmd)
+		return
+	}
+
+	if len(args) < 1 {
+		return
+	}
+
+	printServices(cmd, serviceNames(ctx, cmd), args[1:], "")
+}
+
+// completeServicePath prints "service:" for a path argument of cp: either
+// of the two may carry the service, never both.
+func completeServicePath(ctx context.Context, cmd *cli.Command) {
+	args := cmd.Args().Slice()
+
+	// A trailing word with a dash in front is asking for flags, not services.
+	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+		cli.DefaultCompleteWithFlags(ctx, cmd)
+		return
+	}
+
+	if len(args) > 1 {
+		return
+	}
+
+	names := serviceNames(ctx, cmd)
+
+	// The second path is local once the first carries the service.
+	if len(args) == 1 && splitCopyPath(args[0], names).service != "" {
+		return
+	}
+
+	printServices(cmd, names, nil, ":")
+}
+
+// serviceNames loads the project and returns its service names in start
+// order, nothing when the project does not load: the shell then falls
+// back to its own default completion.
+func serviceNames(ctx context.Context, cmd *cli.Command) []string {
+	p, err := project.New().Load(ctx, buildLoadOptions(cmd)...)
+	if err != nil {
+		return nil
+	}
+
+	names, err := p.ServiceOrder(false)
+	if err != nil {
+		return nil
+	}
+
+	return names
+}
+
+// printServices writes names to the completion output, minus those in
+// skip, each with suffix appended.
+func printServices(cmd *cli.Command, names []string, skip []string, suffix string) {
+	for _, name := range names {
+		if slices.Contains(skip, name) {
+			continue
+		}
+
+		_, _ = fmt.Fprintln(cmd.Root().Writer, name+suffix)
+	}
 }
 
 func resolveRemoteName(cmd *cli.Command) string {
@@ -377,7 +490,8 @@ func newRootCommand() *cli.Command {
 	}
 
 	return &cli.Command{
-		Usage: "Compose for incus",
+		Usage:                 "Compose for incus",
+		EnableShellCompletion: true,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "remote",
@@ -485,6 +599,13 @@ func newRootCommand() *cli.Command {
 		},
 		Commands: commands,
 		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			// A completion request runs Before as well, and the shell keeps
+			// only what the completion prints, so dialing Incus there buys
+			// nothing and fails outright without a server.
+			if slices.Contains(os.Args, shellCompletionFlag) {
+				return ctx, nil
+			}
+
 			noColor := false
 
 			// NO_COLOR takes precedence (https://no-color.org/)
@@ -515,10 +636,12 @@ func newRootCommand() *cli.Command {
 
 			logger.Debug("incus-compose", "version", version.Current())
 
-			// Commands that don't need an Incus client connection
-			noClientCommands := []string{"config", "version", "incus"}
+			// Commands that don't need an Incus client connection. Before is
+			// called with the root command, so the one being run is the first
+			// of the parsed arguments.
+			noClientCommands := []string{"config", "version", "incus", "completion"}
 
-			if slices.Contains(noClientCommands, cmd.Name) {
+			if slices.Contains(noClientCommands, cmd.Args().First()) {
 				return ctx, nil
 			}
 

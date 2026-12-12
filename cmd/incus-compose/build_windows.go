@@ -11,10 +11,11 @@ import (
 
 func newBuildCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "build",
-		Usage:     "Build or rebuild service images",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "build",
+		Usage:         "Build or rebuild service images",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "no-cache",

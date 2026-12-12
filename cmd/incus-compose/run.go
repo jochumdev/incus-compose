@@ -397,10 +397,11 @@ func newRunCommand() *cli.Command {
 	nthArg := 1
 
 	return &cli.Command{
-		Name:      "run",
-		Usage:     "Run a one-off command on a service",
-		Category:  "compose",
-		ArgsUsage: "SERVICE [COMMAND] [ARGS...]",
+		Name:          "run",
+		Usage:         "Run a one-off command on a service",
+		Category:      "compose",
+		ArgsUsage:     "SERVICE [COMMAND] [ARGS...]",
+		ShellComplete: completeServiceFirst,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "rm",
