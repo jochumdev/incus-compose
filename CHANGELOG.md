@@ -15,6 +15,9 @@ form.
 
 ### Added
 
+- Container services accept numeric GIDs in `group_add` to set supplementary
+  groups for the init process. (by @PranavRaoUT, #251)
+
 - `up` warns when orphaned incus-compose-managed service instances exist in the
   project, and `up --remove-orphans` / `down --remove-orphans` stop and delete
   them (clearing bridge DNS records while leaving unmanaged instances, sidecars,
