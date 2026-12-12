@@ -197,6 +197,33 @@ func (r *Network) clearState() {
 	r.state.Store(&NetworkState{})
 }
 
+// LookupExternal reads an external network from Incus, trying the same
+// candidate names as Ensure, and returns its config. Unlike Ensure it runs no
+// hooks, so it can be called while planning.
+func (r *Network) LookupExternal() (map[string]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.IsEnsured() {
+		return maps.Clone(r.State().IncusNetwork.Config), nil
+	}
+
+	name := r.incusName
+
+	var err error
+	for _, candidate := range r.candidateNames() {
+		r.incusName = candidate
+		err = r.get(r.client.ctx)
+		if err == nil {
+			return maps.Clone(r.State().IncusNetwork.Config), nil
+		}
+	}
+
+	r.incusName = name
+
+	return nil, err
+}
+
 // Created returns true if the network was created during the last Ensure call.
 func (r *Network) Created() bool {
 	return r.created

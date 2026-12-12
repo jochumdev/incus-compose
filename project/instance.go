@@ -806,7 +806,13 @@ func instanceNetworkDevices(c *client.Client, p *types.Project, service types.Se
 				internal = true
 			}
 
+			// `gateway: false` keeps the default route off this NIC, whether or
+			// not the network's gateway is known.
 			noGateway = ext.Gateway != nil && !*ext.Gateway
+			if noGateway {
+				gateway4 = "none"
+				gateway6 = "none"
+			}
 		}
 
 		ipv4Address, ipv6Address, macAddress := "", "", ""
@@ -842,8 +848,8 @@ func instanceNetworkDevices(c *client.Client, p *types.Project, service types.Se
 		// `internal: true` is a request for no gateway, so it must be written with
 		// or without a static address — otherwise the "none" computed above is
 		// discarded and the instance silently keeps a default route.
-		writeGateway4 := ipv4Address != "" || internal
-		writeGateway6 := ipv6Address != "" || internal
+		writeGateway4 := ipv4Address != "" || internal || noGateway
+		writeGateway6 := ipv6Address != "" || internal || noGateway
 
 		if ((writeGateway4 && gateway4 == "none") || (writeGateway6 && gateway6 == "none")) &&
 			!c.Global().HasExtension(shared.Incus73Extension) {
@@ -1027,6 +1033,25 @@ func ensureProjectNetwork(c *client.Client, p *types.Project, name, serviceName,
 		err := configureNetworkACL(c, p, name, serviceName, uplink, networkDef, network)
 		if err != nil {
 			return nil, nil, "", "", fmt.Errorf("network %q: %w", name, err)
+		}
+	}
+
+	// An external network that Incus manages carries its own gateway in
+	// ipv4.address / ipv6.address; use it when the compose file names none.
+	if netConfig.External && !networkDef.Internal && (gateway4 == "none" || gateway6 == "none") {
+		live, err := network.LookupExternal()
+		if err == nil {
+			ip, _, err := net.ParseCIDR(live["ipv4.address"])
+			if gateway4 == "none" && err == nil {
+				gateway4 = ip.String()
+				netConfig.Extensions["ipv4.address"] = live["ipv4.address"]
+			}
+
+			ip, _, err = net.ParseCIDR(live["ipv6.address"])
+			if gateway6 == "none" && err == nil {
+				gateway6 = ip.String()
+				netConfig.Extensions["ipv6.address"] = live["ipv6.address"]
+			}
 		}
 	}
 
