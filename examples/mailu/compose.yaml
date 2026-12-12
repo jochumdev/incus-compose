@@ -23,14 +23,49 @@ services:
     restart: always
     env_file: mailu.env
     ports:
-      - "45.145.226.78:25:25"
-      - "45.145.226.78:465:465"
-      - "45.145.226.78:587:587"
-      - "45.145.226.78:110:110"
-      - "45.145.226.78:995:995"
-      - "45.145.226.78:143:143"
-      - "45.145.226.78:993:993"
-      - "45.145.226.78:4190:4190"
+      # NAT (nftables DNAT) instead of the userspace proxy keeps the real client IP;
+      # with the proxy all clients appear to come from SUBNET, which Mailu trusts
+      # for relaying (open relay).
+      - published: "25"
+        target: "25"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
+      - published: "465"
+        target: "465"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
+      - published: "587"
+        target: "587"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
+      - published: "110"
+        target: "110"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
+      - published: "995"
+        target: "995"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
+      - published: "143"
+        target: "143"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
+      - published: "993"
+        target: "993"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
+      - published: "4190"
+        target: "4190"
+        protocol: tcp
+        x-incus-compose:
+          nat: true
     networks:
       default:
         ipv4_address: 192.168.203.246/24
