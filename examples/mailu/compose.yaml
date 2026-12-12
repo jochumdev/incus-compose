@@ -9,6 +9,12 @@ services:
     restart: always
     volumes:
       - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     depends_on:
       - resolver
     networks:
@@ -78,7 +84,10 @@ services:
           security.shifted: "true"
       - nginx-overrides:/overrides
     depends_on:
-      - resolver
+      resolver:
+        condition: service_started
+      admin:
+        condition: service_healthy
     dns:
       - 192.168.203.254
     labels:
@@ -124,15 +133,31 @@ services:
         ipv4_address: 192.168.203.254/24
 
   admin:
-    image: ${DOCKER_ORG:-ghcr.io/mailu}/${DOCKER_PREFIX:-}admin:${MAILU_VERSION:-2024.06}
+    # Self-built overlay: upstream admin image with a patched /start.py (see ./admin)
+    image: mailu-admin-local:${MAILU_VERSION:-2024.06}
+    build:
+      context: ./admin
+      args:
+        MAILU_ADMIN_IMAGE: ${DOCKER_ORG:-ghcr.io/mailu}/${DOCKER_PREFIX:-}admin:${MAILU_VERSION:-2024.06}
+    # start.py runs `find /data | xargs -n1 chown`, forking one chown per file;
+    # raise process limits and isolate the idmap to avoid EAGAIN on fork.
+    x-incus-compose:
+      config:
+        limits.processes: "4096"
+        limits.kernel.nproc: "65535"
+        security.idmap.isolated: "true"
     restart: always
     env_file: mailu.env
+    # multiprocessing.Value() in mailu/utils.py and gunicorn --worker-tmp-dir need /dev/shm
+    shm_size: 128m
     volumes:
       - data:/data
       - dkim:/dkim
     depends_on:
-      - redis
-      - resolver
+      redis:
+        condition: service_healthy
+      resolver:
+        condition: service_started
     networks:
       default:
         ipv4_address: 192.168.203.252/24
@@ -158,8 +183,12 @@ services:
         soft: 65536
         hard: 524288
     depends_on:
-      - front
-      - resolver
+      front:
+        condition: service_started
+      admin:
+        condition: service_healthy
+      resolver:
+        condition: service_started
     dns:
       - 192.168.203.254
 
@@ -171,8 +200,12 @@ services:
       - mailqueue:/queue
       - postfix-overrides:/overrides:ro
     depends_on:
-      - front
-      - resolver
+      front:
+        condition: service_started
+      admin:
+        condition: service_healthy
+      resolver:
+        condition: service_started
     networks:
       default:
         ipv4_address: 192.168.203.249/24
@@ -201,10 +234,16 @@ services:
       - rspamd:/var/lib/rspamd
       - rspamd-overrides:/overrides:ro
     depends_on:
-      - front
-      - redis
-      - oletools
-      - resolver
+      front:
+        condition: service_started
+      admin:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      oletools:
+        condition: service_started
+      resolver:
+        condition: service_started
     dns:
       - 192.168.203.254
 
@@ -222,14 +261,22 @@ services:
       default:
         ipv4_address: 192.168.203.251/24
     depends_on:
-      - front
+      front:
+        condition: service_started
+      admin:
+        condition: service_healthy
 
   fetchmail:
     image: ${DOCKER_ORG:-ghcr.io/mailu}/${DOCKER_PREFIX:-}fetchmail:${MAILU_VERSION:-2024.06}
     restart: always
     env_file: mailu.env
     depends_on:
-      - admin
+      admin:
+        condition: service_healthy
+      smtp:
+        condition: service_started
+      imap:
+        condition: service_started
 
 networks:
   default:
@@ -251,3 +298,4 @@ volumes:
   rspamd-overrides:
   roundcube:
   roundcube-overrides:
+
