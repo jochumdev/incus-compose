@@ -41,10 +41,11 @@ func instancePath(instance string, path string) string {
 // newCpCommand implements `incus-compose cp` similar to `docker compose cp`.
 func newCpCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "cp",
-		Usage:     "Copy files between a service's instance and the local filesystem",
-		Category:  "compose",
-		ArgsUsage: "SERVICE:SRC_PATH DEST_PATH|- | SRC_PATH|- SERVICE:DEST_PATH",
+		Name:          "cp",
+		Usage:         "Copy files between a service's instance and the local filesystem",
+		Category:      "compose",
+		ArgsUsage:     "SERVICE:SRC_PATH DEST_PATH|- | SRC_PATH|- SERVICE:DEST_PATH",
+		ShellComplete: completeServicePath,
 		Flags: []cli.Flag{
 			&cli.IntFlag{
 				Name:    "index",

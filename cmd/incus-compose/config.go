@@ -19,10 +19,11 @@ import (
 
 func newConfigCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "config",
-		Usage:     "Parse, resolve and render compose file in canonical format",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "config",
+		Usage:         "Parse, resolve and render compose file in canonical format",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "format",

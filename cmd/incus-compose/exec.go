@@ -15,10 +15,11 @@ import (
 func newExecCommand() *cli.Command {
 	nthArg := 1
 	return &cli.Command{
-		Name:      "exec",
-		Usage:     "Execute a command in a running instance",
-		Category:  "compose",
-		ArgsUsage: "SERVICE COMMAND [ARGS...]",
+		Name:          "exec",
+		Usage:         "Execute a command in a running instance",
+		Category:      "compose",
+		ArgsUsage:     "SERVICE COMMAND [ARGS...]",
+		ShellComplete: completeServiceFirst,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "detach",

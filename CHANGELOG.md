@@ -15,6 +15,10 @@ form.
 
 ### Added
 
+- Shell completion for bash, zsh, fish and Powershell:
+  `incus-compose completion <shell>` prints the script to source, which
+  completes commands, flags and the project's service names. (by @jochumdev)
+
 - Container services accept numeric GIDs in `group_add` to set supplementary
   groups for the init process. (by @PranavRaoUT, #251)
 
@@ -41,6 +45,9 @@ form.
 
 ### Fixed
 
+- `version`, `config` and `incus` no longer need a reachable Incus remote; the
+  lookup that was meant to skip the connection never matched, so an unreachable
+  remote failed them before they ran. (by @jochumdev)
 - A static `ipv4_address` or `ipv6_address` on an `external: true` network that
   Incus manages no longer needs the network's subnet repeated in the compose
   file: the gateway is read from the network's own `ipv4.address` /

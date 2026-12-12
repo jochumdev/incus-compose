@@ -109,10 +109,11 @@ func (c *ContainerStatuses) Table() error {
 
 func newListCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "list",
-		Usage:     "List resources",
-		Category:  "extensions",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "list",
+		Usage:         "List resources",
+		Category:      "extensions",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "format",

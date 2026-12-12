@@ -126,10 +126,11 @@ func newStopCommand(name, usage string) *cli.Command {
 	}
 
 	return &cli.Command{
-		Name:      name,
-		Usage:     usage,
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          name,
+		Usage:         usage,
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.DurationFlag{
 				Name:    "timeout",

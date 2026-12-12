@@ -46,9 +46,10 @@ func backupRestoreConfirm(w io.Writer, timestamp string, volumes []string) (bool
 
 func newBackupRestoreCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "restore",
-		Usage:     "Restore project volumes from a backup",
-		ArgsUsage: "[TIMESTAMP] [SERVICE...]",
+		Name:          "restore",
+		Usage:         "Restore project volumes from a backup",
+		ArgsUsage:     "[TIMESTAMP] [SERVICE...]",
+		ShellComplete: completeServiceAfterFirst,
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{
 				Name:    "volume",

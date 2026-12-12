@@ -10,10 +10,11 @@ import (
 
 func newRestartCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "restart",
-		Usage:     "Restart running services",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "restart",
+		Usage:         "Restart running services",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.DurationFlag{
 				Name:    "timeout",

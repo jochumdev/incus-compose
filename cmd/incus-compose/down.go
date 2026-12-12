@@ -200,10 +200,11 @@ func down(ctx context.Context, p *project.Project, c *client.Client, args downAr
 
 func newDownCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "down",
-		Usage:     "Stop and remove containers",
-		Category:  "compose",
-		ArgsUsage: "[SERVICE...]",
+		Name:          "down",
+		Usage:         "Stop and remove containers",
+		Category:      "compose",
+		ArgsUsage:     "[SERVICE...]",
+		ShellComplete: completeService,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "project",
