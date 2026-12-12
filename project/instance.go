@@ -806,7 +806,13 @@ func instanceNetworkDevices(c *client.Client, p *types.Project, service types.Se
 				internal = true
 			}
 
+			// `gateway: false` keeps the default route off this NIC, whether or
+			// not the network's gateway is known.
 			noGateway = ext.Gateway != nil && !*ext.Gateway
+			if noGateway {
+				gateway4 = "none"
+				gateway6 = "none"
+			}
 		}
 
 		ipv4Address, ipv6Address, macAddress := "", "", ""
@@ -842,8 +848,8 @@ func instanceNetworkDevices(c *client.Client, p *types.Project, service types.Se
 		// `internal: true` is a request for no gateway, so it must be written with
 		// or without a static address — otherwise the "none" computed above is
 		// discarded and the instance silently keeps a default route.
-		writeGateway4 := ipv4Address != "" || internal
-		writeGateway6 := ipv6Address != "" || internal
+		writeGateway4 := ipv4Address != "" || internal || noGateway
+		writeGateway6 := ipv6Address != "" || internal || noGateway
 
 		if ((writeGateway4 && gateway4 == "none") || (writeGateway6 && gateway6 == "none")) &&
 			!c.Global().HasExtension(shared.Incus73Extension) {

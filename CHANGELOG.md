@@ -43,6 +43,12 @@ form.
   file: the gateway is read from the network's own `ipv4.address` /
   `ipv6.address`. (by @lrdecoder, #311)
 
+- `x-incus-compose.gateway: false` now always means "no default route through
+  this NIC". The NIC gets `ipv4.gateway: none` and `ipv6.gateway: none`, also
+  without a static address and also when the network's gateway is known. Before,
+  such a NIC could still get a default route, and with several networks it was
+  not predictable which NIC provided it. (by @lrdecoder, #311)
+
 - `up`, `down` and `logs` now reach scaled service replicas past a gap in the
   numbering (e.g. `web-3` when `web-2` was deleted manually), so a downscale
   reconciles them away and `down` removes them, instead of silently missing

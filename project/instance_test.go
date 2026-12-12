@@ -1764,6 +1764,26 @@ func TestInstanceNetworkDevices(t *testing.T) {
 		assert.Equal(t, "none", devices[0].Config.Extensions["ipv4.gateway"])
 	})
 
+	t.Run("gateway false writes no gateway on a network with a known address", func(t *testing.T) {
+		t.Parallel()
+		testlib.SkipNoExtension(t, shared.Incus73Extension, "For `gateway=none` on a network you need at least incus 7.3 or 7.0.2 LTS")
+
+		p := &types.Project{Networks: types.Networks{
+			"frontend": {Extensions: types.Extensions{"x-incus": map[string]any{"ipv4.address": "10.0.0.1/24"}}},
+		}}
+		service := types.ServiceConfig{Name: "web", ContainerSpec: types.ContainerSpec{
+			Networks: map[string]*types.ServiceNetworkConfig{
+				"frontend": {Extensions: types.Extensions{"x-incus-compose": map[string]any{"gateway": false}}},
+			},
+		}}
+
+		devices, _, err := instanceNetworkDevices(c, p, service, "")
+		require.NoError(t, err)
+		require.Len(t, devices, 1)
+		assert.Equal(t, "none", devices[0].Config.Extensions["ipv4.gateway"])
+		assert.Equal(t, "none", devices[0].Config.Extensions["ipv6.gateway"])
+	})
+
 	t.Run("static ip on an external network takes the gateway from incus", func(t *testing.T) {
 		t.Parallel()
 
