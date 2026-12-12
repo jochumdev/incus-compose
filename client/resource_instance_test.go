@@ -134,6 +134,58 @@ func TestResolveEntrypoint(t *testing.T) {
 	}
 }
 
+func TestInstanceCreateRejectsInvalidGroupAdd(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		groupAdd     []string
+		instanceType incusApi.InstanceType
+		want         string
+	}{
+		{
+			name:     "named group",
+			groupAdd: []string{"staff"},
+			want:     `invalid group_add GID "staff"`,
+		},
+		{
+			name:     "empty GID",
+			groupAdd: []string{""},
+			want:     `invalid group_add GID ""`,
+		},
+		{
+			name:     "GID over uint32",
+			groupAdd: []string{"4294967296"},
+			want:     `invalid group_add GID "4294967296"`,
+		},
+		{
+			name:         "virtual machine",
+			groupAdd:     []string{"12345"},
+			instanceType: incusApi.InstanceTypeVM,
+			want:         "group_add is not supported for virtual machines",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := NewOfflineClient(t.Context(), "test")
+			res, err := c.Resource(KindInstance, "web", &InstanceConfig{
+				Type:     tt.instanceType,
+				GroupAdd: tt.groupAdd,
+			})
+			require.NoError(t, err)
+
+			inst, ok := res.(*Instance)
+			require.True(t, ok)
+
+			err = inst.create(t.Context())
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
 // TestInstanceEnsureAddsMissingConfigOnly pins that Ensure compares keys, not
 // values: a missing one is added, an existing one keeps what it holds.
 func TestInstanceEnsureAddsMissingConfigOnly(t *testing.T) {
@@ -553,6 +605,94 @@ func TestInstanceFileUnderAVolume(t *testing.T) {
 
 	_, err = ic.Lstat("/etc/nginx/conf.d/site.conf")
 	require.NoError(t, err, "the running instance must see the file at its target")
+}
+
+func TestInstanceGroupAdd(t *testing.T) {
+	t.Parallel()
+	skipLocal(t)
+
+	ctx := t.Context()
+	c := newRandomTestClient(t, "group-add-")
+
+	imageResource, err := c.Resource(KindImage, "docker.io/nginx:alpine", &ImageConfig{})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name   string
+		config *InstanceConfig
+		groups []string
+		rawLXC string
+	}{
+		{
+			name: "compose groups",
+			config: &InstanceConfig{
+				Image:     imageResource.Name(),
+				Resources: []Resource{imageResource},
+				GroupAdd:  []string{"12345", "12345", "23456"},
+				Extensions: map[string]string{
+					"oci.entrypoint": "sh",
+				},
+			},
+			groups: []string{"12345", "23456"},
+			rawLXC: "lxc.init.groups = 12345,23456",
+		},
+		{
+			name: "raw lxc overrides compose groups",
+			config: &InstanceConfig{
+				Image:     imageResource.Name(),
+				Resources: []Resource{imageResource},
+				GroupAdd:  []string{"12345", "12345", "23456"},
+				Extensions: map[string]string{
+					"oci.entrypoint": "sh",
+					"raw.lxc":        "lxc.init.groups = 34567\n",
+				},
+			},
+			groups: []string{"34567"},
+			rawLXC: "lxc.init.groups = 34567",
+		},
+	}
+
+	var instances []*Instance
+	stack := NewStack(c)
+	stack.Add(imageResource)
+	for _, tt := range tests {
+		instRes, err := c.Resource(KindInstance, tt.name, tt.config)
+		require.NoError(t, err)
+
+		inst, ok := instRes.(*Instance)
+		require.True(t, ok)
+		instances = append(instances, inst)
+		stack.Add(inst)
+	}
+
+	require.NoError(t, stack.ForAction(ActionEnsure).Run(ctx, ActionEnsure, OptionCreate()))
+
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	for i, inst := range instances {
+		require.NoError(t, RunAction(ctx, inst, ActionStart, OptionNoHealthd()))
+
+		got, _, err := conn.GetInstance(ctx, c.incusProject, inst.IncusName(), nil)
+		require.NoError(t, err)
+		assert.Contains(t, got.Config["raw.lxc"], tests[i].rawLXC)
+
+		var command string
+		for groupIndex, group := range tests[i].groups {
+			if groupIndex > 0 {
+				command += " && "
+			}
+			command += "grep '^Groups:' /proc/1/status | grep -qw '" + group + "'"
+		}
+		command += " && touch /tmp/group-add-ok"
+		require.NoError(t, inst.Exec(ctx, "sh", "-c", command))
+
+		sftp, err := conn.GetInstanceFileSFTP(ctx, c.incusProject, inst.IncusName())
+		require.NoError(t, err)
+		_, err = sftp.Lstat("/tmp/group-add-ok")
+		require.NoError(t, err, "the init process should have the requested supplementary groups")
+		require.NoError(t, sftp.Close())
+	}
 }
 
 // TestInstanceWaitIPsWithoutNIC pins that an instance with no NIC, which is
