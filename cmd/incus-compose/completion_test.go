@@ -20,8 +20,9 @@ func TestShellCompletion(t *testing.T) {
 		env  []string
 		args []string
 		want []string
-		// includes is asserted instead of want when the output is the flag
-		// suggestions of urfave/cli, which are not ours to pin down.
+		// includes is asserted instead of want when the output is not ours
+		// to pin down: urfave/cli's flag suggestions, or the directories of
+		// the checkout.
 		includes string
 	}{
 		{
@@ -94,6 +95,41 @@ func TestShellCompletion(t *testing.T) {
 			name: "cp leaves words past its two paths alone",
 			args: []string{"-f", compose, "cp", "db:/srv", "out", shellCompletionFlag},
 			want: []string{},
+		},
+		{
+			name:     "-P before any command completes directories",
+			args:     []string{"-P", shellCompletionFlag},
+			includes: "cmd/",
+		},
+		{
+			name:     "the long form of -P completes directories",
+			args:     []string{"--project-directory", shellCompletionFlag},
+			includes: "cmd/",
+		},
+		{
+			name:     "start completes directories for -P after it",
+			args:     []string{"start", "-P", shellCompletionFlag},
+			includes: "cmd/",
+		},
+		{
+			name:     "exec completes directories for -P after it",
+			args:     []string{"exec", "-P", shellCompletionFlag},
+			includes: "cmd/",
+		},
+		{
+			name:     "backup restore completes directories for -P after it",
+			args:     []string{"backup", "restore", "-P", shellCompletionFlag},
+			includes: "cmd/",
+		},
+		{
+			name:     "cp completes directories for -P after it",
+			args:     []string{"cp", "-P", shellCompletionFlag},
+			includes: "cmd/",
+		},
+		{
+			name: "-P with its value filled completes services again",
+			args: []string{"-f", compose, "start", "-P", "docs", shellCompletionFlag},
+			want: []string{"db", "wordpress"},
 		},
 		{
 			name:     "a word in front of a dash asks for flags, not services",

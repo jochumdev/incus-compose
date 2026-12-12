@@ -150,8 +150,10 @@ is reachable through the `incus-compose incus` passthrough, which runs any
 ## Shell Completion
 
 `incus-compose completion <shell>` prints a script for `bash`, `zsh`, `fish` or
-`pwsh`. It completes commands, flags, and the services of the project in the
-current directory, and needs no Incus server:
+`pwsh`. It completes commands, flags, the project's services, directories for
+`--project-directory` and the files for `--file` (both natively, so `~` and
+variables expand), and the incus-protocol remotes for `--remote`, and needs no
+Incus server:
 
 ```bash
 # .bashrc and .zshrc

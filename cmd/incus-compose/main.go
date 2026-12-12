@@ -2,11 +2,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -153,9 +156,115 @@ func buildLoadOptions(cmd *cli.Command) []project.LoadOption {
 	return loadOpts
 }
 
+// completeRoot completes the root command: the value of --project-directory,
+// and otherwise whatever urfave/cli completes by default.
+func completeRoot(ctx context.Context, cmd *cli.Command) {
+	if completeFlagValue(ctx, cmd) {
+		return
+	}
+
+	cli.DefaultCompleteWithFlags(ctx, cmd)
+}
+
+// completeFlagValue completes the value of the flags that have one to
+// complete, and reports whether the word being completed is such a value.
+// The completion scripts drop the word being completed, so the flag asking
+// for its value is the last word of the request.
+func completeFlagValue(ctx context.Context, cmd *cli.Command) bool {
+	args := os.Args
+	if n := len(args); n > 1 && args[n-1] == shellCompletionFlag {
+		switch args[n-2] {
+		case "-P", "--project-directory":
+			printDirectories(cmd)
+			return true
+		case "-f", "--file":
+			printComposeFiles(cmd)
+			return true
+		case "--remote":
+			printRemotes(ctx, cmd)
+			return true
+		}
+	}
+
+	return false
+}
+
+// printDirectories writes the directories of the working directory to the
+// completion output.
+func printDirectories(cmd *cli.Command) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		return
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() {
+			_, _ = fmt.Fprintln(cmd.Root().Writer, entry.Name()+"/")
+		}
+	}
+}
+
+// printComposeFiles writes the yaml files of the working directory to the
+// completion output.
+func printComposeFiles(cmd *cli.Command) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		return
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		ext := filepath.Ext(entry.Name())
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+
+		_, _ = fmt.Fprintln(cmd.Root().Writer, entry.Name())
+	}
+}
+
+// remoteEntry is the part of `incus remote list --format=json` that
+// completion reads.
+type remoteEntry struct {
+	Protocol string
+}
+
+// printRemotes writes the names of the incus-protocol remotes of the local
+// incus to the completion output.
+func printRemotes(ctx context.Context, cmd *cli.Command) {
+	out := bytes.Buffer{}
+
+	err := runIncus(ctx, &out, io.Discard, nil, "remote", "list", "--format=json")
+	if err != nil {
+		return
+	}
+
+	remotes := map[string]remoteEntry{}
+
+	err = json.Unmarshal(out.Bytes(), &remotes)
+	if err != nil {
+		return
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(remotes)) {
+		if remotes[name].Protocol != "incus" {
+			continue
+		}
+
+		_, _ = fmt.Fprintln(cmd.Root().Writer, name)
+	}
+}
+
 // completeService prints the project's service names for a command whose
 // positional arguments are all services.
 func completeService(ctx context.Context, cmd *cli.Command) {
+	if completeFlagValue(ctx, cmd) {
+		return
+	}
+
 	args := cmd.Args().Slice()
 
 	// A trailing word with a dash in front is asking for flags, not services.
@@ -171,6 +280,10 @@ func completeService(ctx context.Context, cmd *cli.Command) {
 // whose first argument is the service: exec, run, port and port-forward
 // follow it with words that are not.
 func completeServiceFirst(ctx context.Context, cmd *cli.Command) {
+	if completeFlagValue(ctx, cmd) {
+		return
+	}
+
 	args := cmd.Args().Slice()
 
 	// A trailing word with a dash in front is asking for flags, not services.
@@ -192,6 +305,10 @@ func completeServiceFirst(ctx context.Context, cmd *cli.Command) {
 // command whose arguments are services past the first: `backup restore`
 // takes a timestamp and then services.
 func completeServiceAfterFirst(ctx context.Context, cmd *cli.Command) {
+	if completeFlagValue(ctx, cmd) {
+		return
+	}
+
 	args := cmd.Args().Slice()
 
 	// A trailing word with a dash in front is asking for flags, not services.
@@ -210,6 +327,10 @@ func completeServiceAfterFirst(ctx context.Context, cmd *cli.Command) {
 // completeServicePath prints "service:" for a path argument of cp: either
 // of the two may carry the service, never both.
 func completeServicePath(ctx context.Context, cmd *cli.Command) {
+	if completeFlagValue(ctx, cmd) {
+		return
+	}
+
 	args := cmd.Args().Slice()
 
 	// A trailing word with a dash in front is asking for flags, not services.
@@ -490,8 +611,10 @@ func newRootCommand() *cli.Command {
 	}
 
 	return &cli.Command{
-		Usage:                 "Compose for incus",
-		EnableShellCompletion: true,
+		Usage:                           "Compose for incus",
+		EnableShellCompletion:           true,
+		ShellComplete:                   completeRoot,
+		ConfigureShellCompletionCommand: configureCompletionCommand,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "remote",
