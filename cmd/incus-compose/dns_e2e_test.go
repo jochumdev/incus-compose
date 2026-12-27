@@ -523,3 +523,170 @@ networks:
 	_, _, err = conn.GetNetwork(ctx, c.IncusProject(), "ext")
 	require.NoError(t, err, "external OVN network itself must still exist after down")
 }
+
+// TestE2EDNSRunOneOffResolver pins that a `run` one-off gets the ic-dns
+// resolver config like an up-created instance does, and resolves a compose
+// service name through it. InstanceDefaults is in-memory only, so run has to
+// populate it before Resources builds the one-off; without that the one-off
+// falls back to the network's default resolver, which answers instance names
+// but not service names.
+func TestE2EDNSRunOneOffResolver(t *testing.T) {
+	testlib.SkipE2E(t)
+
+	ctx := t.Context()
+	pn := strings.ToLower(t.Name())
+
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `name: ` + pn + `
+x-incus-compose:
+  dns:
+    scope: project
+    zone: testzone.incus
+services:
+  web:
+    image: docker.io/alpine:edge
+    command: sh
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	// up brings the project-scoped sidecar up; run only resolves it.
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach", "--no-healthd")
+	require.NoError(t, err)
+
+	// --detach leaves the one-off running its blocking helper, so the exec
+	// below has a running instance to exec into.
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil,
+		"-f", compose, "run", "--detach", "--name", "dns-one-off", "web")
+	require.NoError(t, err)
+
+	c := projectClient(ctx, t, pn)
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	web, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+
+	oneOff, _, err := conn.GetInstance(ctx, c.IncusProject(), "dns-one-off", nil)
+	require.NoError(t, err)
+
+	assert.NotEmpty(t, oneOff.Config["oci.dns.nameservers"], "the one-off must point its resolver at the ic-dns sidecar")
+	assert.Equal(t, web.Config["oci.dns.nameservers"], oneOff.Config["oci.dns.nameservers"], "the one-off must resolve through the same sidecar as the up-created instance")
+	assert.Equal(t, "testzone.incus", oneOff.Config["oci.dns.search"], "the one-off must search the project zone")
+
+	// The sidecar publishes records on its first sweep, which on a loaded
+	// runner takes longer than a fixed handful of retries.
+	retryCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	err = retry.New(
+		retry.Context(retryCtx),
+		retry.Attempts(0),
+		retry.Delay(time.Second),
+		retry.DelayType(retry.FixedDelay),
+		retry.LastErrorOnly(true),
+	).Do(func() error {
+		stdout := &bytes.Buffer{}
+		stderr := &bytes.Buffer{}
+		updates, execErr := conn.ExecInstance(ctx, c.IncusProject(), "dns-one-off", incusApi.InstanceExecPost{
+			Command: []string{"nslookup", "web"},
+		}, &iclient.InstanceExecArgs{Stdout: stdout, Stderr: stderr})
+		if execErr != nil {
+			return execErr
+		}
+
+		op, waitErr := iclient.WaitOperation(ctx, updates)
+		if waitErr != nil {
+			return waitErr
+		}
+
+		code, ok := op.Metadata["return"].(float64)
+		if !ok || int(code) != 0 {
+			return fmt.Errorf("nslookup failed (exit %v): stdout=%q, stderr=%q", op.Metadata["return"], stdout.String(), stderr.String())
+		}
+
+		return nil
+	})
+	require.NoError(t, err, "the one-off must resolve the web service name through ic-dns")
+}
+
+// TestE2EDNSRunOneOffNoResolver pins the failure paths: `run` still succeeds
+// and creates the one-off without resolver config when no ic-dns daemon
+// answers the lookup, or when DNS is disabled in the compose file.
+func TestE2EDNSRunOneOffNoResolver(t *testing.T) {
+	testlib.SkipE2E(t)
+
+	t.Run("no daemon", func(t *testing.T) {
+		ctx := t.Context()
+		pn := client.SanitizeIncusName(t.Name(), -1)
+
+		dir := testlib.WriteTempFiles(t, map[string]string{
+			"compose.yaml": `name: ` + pn + `
+services:
+  web:
+    image: docker.io/alpine:edge
+    command: sh
+`,
+		})
+		compose := filepath.Join(dir, "compose.yaml")
+
+		testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+		// Stamp the project scope before run creates anything: findDNS falls
+		// back to global scope on an unstamped project, and a global sidecar
+		// from another test would then answer the lookup.
+		c := projectClient(ctx, t, pn, client.EnsureProjectWithCreate())
+		err := c.Global().UpdateProjectConfig(pn, map[string]string{shared.DNSScopeKey: shared.DNSScopeProject})
+		require.NoError(t, err)
+
+		// No up: the project-scoped sidecar does not exist.
+		_, err = testlib.RunCompose(ctx, t, pn, "", nil,
+			"-f", compose, "run", "--name", "no-dns-one-off", "web", "true")
+		require.NoError(t, err)
+
+		conn, err := c.Connection()
+		require.NoError(t, err)
+
+		inst, _, err := conn.GetInstance(ctx, c.IncusProject(), "no-dns-one-off", nil)
+		require.NoError(t, err)
+
+		assert.Empty(t, inst.Config["oci.dns.nameservers"], "no daemon means no resolver config")
+		assert.Empty(t, inst.Config["oci.dns.search"])
+	})
+
+	t.Run("dns disabled", func(t *testing.T) {
+		ctx := t.Context()
+		pn := client.SanitizeIncusName(t.Name(), -1)
+
+		dir := testlib.WriteTempFiles(t, map[string]string{
+			"compose.yaml": `name: ` + pn + `
+x-incus-compose:
+  dns:
+    disabled: true
+services:
+  web:
+    image: docker.io/alpine:edge
+    command: sh
+`,
+		})
+		compose := filepath.Join(dir, "compose.yaml")
+
+		testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+		_, err := testlib.RunCompose(ctx, t, pn, "", nil,
+			"-f", compose, "run", "--name", "no-dns-one-off", "web", "true")
+		require.NoError(t, err)
+
+		c := projectClient(ctx, t, pn)
+		conn, err := c.Connection()
+		require.NoError(t, err)
+
+		inst, _, err := conn.GetInstance(ctx, c.IncusProject(), "no-dns-one-off", nil)
+		require.NoError(t, err)
+
+		assert.Empty(t, inst.Config["oci.dns.nameservers"], "disabled DNS means no resolver config")
+		assert.Empty(t, inst.Config["oci.dns.search"])
+	})
+}

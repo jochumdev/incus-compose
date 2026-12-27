@@ -11,6 +11,16 @@ final version), and the beta suffix gained a dot (`beta.16`) from beta.16 onward
 for correct semver ordering. Headings below preserve each release's announced
 form.
 
+## [Unreleased]
+
+### Fixed
+
+- `run` one-offs now carry the ic-dns resolver config (`oci.dns.nameservers`,
+  `oci.dns.search`), so compose service names resolve in them as they do in
+  `up`-created instances. Previously a one-off fell back to the network's
+  default resolver, which on OVN networks answers instance names only. (by
+  @jochumdev)
+
 ## [v1.5.2] - 2026-12-26
 
 ### Added

@@ -112,6 +112,26 @@ func run(ctx context.Context, p *project.Project, c *client.Client, args runArgs
 		return errLogged.Wrap(err)
 	}
 
+	// The one-off's config is built in Resources, so the DNS defaults must be
+	// in InstanceDefaults before it; the resolved addresses are reused for the
+	// ACL stamp after Ensure.
+	var dnsSubject string
+	if !p.ClientConfig.DNS.Disabled {
+		dnsAddrs, derr := resolveDNSIPs(ctx, c, args.Timeout)
+		if derr == nil && len(dnsAddrs) > 0 {
+			dnsSubject = formatHostCIDRs(dnsAddrs)
+
+			dnsConfigs := map[string]string{
+				"oci.dns.nameservers": dnsAddrs[0].String(),
+				"oci.dns.search":      strings.TrimSuffix(p.ClientConfig.DNS.Zone, "."),
+			}
+			if p.InstanceDefaults == nil {
+				p.InstanceDefaults = map[string]string{}
+			}
+			maps.Copy(p.InstanceDefaults, dnsConfigs)
+		}
+	}
+
 	resources, err := p.Resources(ctx, c, project.ResourcesOneOff(oneOff))
 	if err != nil {
 		c.LogError("Getting project resources", "error", err)
@@ -147,27 +167,7 @@ func run(ctx context.Context, p *project.Project, c *client.Client, args runArgs
 		return errLogged.Wrap(err)
 	}
 
-	if !p.ClientConfig.DNS.Disabled {
-		wantsDNS := false
-		for _, res := range myResources {
-			for _, r := range res {
-				net, ok := r.(*client.Network)
-				if ok {
-					_, hasDNS := net.Config.ACLSubjects[shared.ACLTargetDNS]
-					if hasDNS {
-						wantsDNS = true
-					}
-				}
-			}
-		}
-
-		if wantsDNS {
-			dnsAddrs, dnsErr := resolveDNSIPs(ctx, c, args.Timeout)
-			if dnsErr == nil && len(dnsAddrs) > 0 {
-				stampDNSACLSubject(myResources, formatHostCIDRs(dnsAddrs))
-			}
-		}
-	}
+	stampDNSACLSubject(myResources, dnsSubject)
 
 	started := func(r client.Resource) bool { return r.IsEnsured() }
 
