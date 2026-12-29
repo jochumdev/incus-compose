@@ -1790,7 +1790,7 @@ func (r *Instance) start(ctx context.Context, options Options) error {
 			break
 		}
 
-		name, clashed := clashedProxyDevice(err, r.State().IncusInstance.Devices)
+		name, clashed := clashedProxyDevice(err, r.State().IncusInstance.Devices, r.Config.Devices)
 		if !clashed || swaps[name] >= maxPortSwaps {
 			return ErrOperation.WithText("starting an instance").Wrap(err)
 		}
@@ -1826,9 +1826,10 @@ var clashPattern = regexp.MustCompile(`listen (tcp|udp)\S* \S*:(\d+): bind: addr
 
 // clashedProxyDevice finds the claimed-port proxy device a start failed on.
 // Incus's message does not name the device, so it is matched by the protocol
-// and port of its listen address. A fixed port and a NAT proxy, which never
-// reports a clash, are not matched.
-func clashedProxyDevice(err error, devices map[string]map[string]string) (string, bool) {
+// and port of its listen address. A fixed port, a raw device from
+// x-incus-compose.devices and a NAT proxy, which never reports a clash, are not
+// matched.
+func clashedProxyDevice(err error, devices map[string]map[string]string, declared []InstanceDevice) (string, bool) {
 	m := clashPattern.FindStringSubmatch(err.Error())
 	if m == nil {
 		return "", false
@@ -1843,6 +1844,13 @@ func clashedProxyDevice(err error, devices map[string]map[string]string) (string
 		}
 
 		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
+		// A raw device overrides a generated one of its name.
+		if slices.ContainsFunc(declared, func(d InstanceDevice) bool {
+			return d.Name == name && d.Config.DeviceType == InstanceDeviceTypeProxy && d.Config.Proxy == InstanceDeviceProxyConfig{}
+		}) {
 			continue
 		}
 
