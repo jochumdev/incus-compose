@@ -30,6 +30,10 @@ type InstanceDeviceProxyConfig struct {
 	// ListenRange is the range of host ports to claim from when ListenPort is 0.
 	ListenRange [2]uint32
 
+	// PortFrom names an earlier proxy device whose claimed port this one
+	// listens on too.
+	PortFrom string
+
 	// ConnectType is the protocol type for the connect side (e.g., "tcp").
 	ConnectType string
 

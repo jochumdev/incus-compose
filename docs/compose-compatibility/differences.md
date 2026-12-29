@@ -138,6 +138,24 @@ services:
 
 _Since: v1.1.0_
 
+A NAT port with no `host_ip` listens on both `0.0.0.0` and `[::]`, as two proxy
+devices, and `port` prints the IPv4 one. With a `host_ip` it listens on that
+address alone, so `host_ip: 0.0.0.0` keeps a port on IPv4. The IPv6 device is
+also left out when none of the service's NICs can carry IPv6 NAT. A bridged NIC
+can, unless it sets `ipv6.address: none`; a routed one needs a static IPv6
+address; macvlan, physical and OVN NICs cannot.
+
+To publish on IPv6 only:
+
+```yaml
+ports:
+  - published: "8081"
+    target: "80"
+    host_ip: "::" # IPv6 only
+    x-incus-compose:
+      nat: true
+```
+
 ### Ephemeral host ports
 
 A port with no host side (`"8888"`, `"3000-3005"`, `target:` alone) is published
@@ -152,7 +170,8 @@ recreated instance has its port picked again; it usually gets the same one back,
 but not always. A host process outside Incus holding the port is not seen until
 the instance starts; the start then moves the device to another free port, with
 a warning naming both. With `nat: true` the clash goes unnoticed, as the DNAT
-rule shadows the host process.
+rule shadows the host process. The IPv4 and IPv6 devices of a NAT port listen on
+the same number.
 
 ## Network Naming
 

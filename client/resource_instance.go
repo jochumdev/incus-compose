@@ -915,6 +915,16 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 			continue
 		}
 
+		if proxy.PortFrom != "" {
+			for _, other := range resolved {
+				if other.Name == proxy.PortFrom {
+					proxy.ListenPort = other.Config.Proxy.ListenPort
+				}
+			}
+
+			continue
+		}
+
 		proxy.ListenPort, err = r.client.globalClient.ClaimPort(ctx, proxy.ListenType, proxy.ListenRange,
 			r.incusName+"/"+resolved[i].Name)
 		if err != nil {
