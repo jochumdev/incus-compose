@@ -143,7 +143,8 @@ devices, and `port` prints the IPv4 one. With a `host_ip` it listens on that
 address alone, so `host_ip: 0.0.0.0` keeps a port on IPv4. The IPv6 device is
 also left out when none of the service's NICs can carry IPv6 NAT. A bridged NIC
 can, unless it sets `ipv6.address: none`; a routed one needs a static IPv6
-address; macvlan, physical and OVN NICs cannot.
+address; macvlan, physical and OVN NICs cannot. Nor is it added when a device
+under `x-incus-compose.devices` overrides the IPv4 one.
 
 To publish on IPv6 only:
 

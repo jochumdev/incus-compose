@@ -1259,6 +1259,11 @@ func instanceProxyDevices(c *client.Client, devices, extra []client.InstanceDevi
 			},
 		})
 
+		// A raw device that replaces the IPv4 device replaces the published port.
+		if slices.ContainsFunc(extra, func(e client.InstanceDevice) bool { return e.Name == name }) {
+			continue
+		}
+
 		connect6 := cmp.Or(static6, "::")
 		// Without a NIC of its own the instance takes one from a profile.
 		if !nat || port.HostIP != "" || (hasNIC && !hasIPv6NIC) || !natSupported(connect6, port) {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -2752,6 +2753,21 @@ func TestInstanceProxyDevices(t *testing.T) {
 		require.Len(t, devices, 1)
 		assert.Equal(t, "0.0.0.0", devices[0].Config.Proxy.ListenAddr)
 	})
+
+	for published, name := range map[string]string{
+		"8080":      "proxy-tcp-8080",
+		"":          "proxy-tcp-auto-80",
+		"8000-8010": "proxy-tcp-auto-80",
+	} {
+		t.Run("a raw device replacing the IPv4 one leaves out its IPv6 pair, host port "+strconv.Quote(published), func(t *testing.T) {
+			t.Parallel()
+			raw := []client.InstanceDevice{{Name: name, Config: client.InstanceDeviceConfig{DeviceType: "none"}}}
+
+			devices := proxiesWithRaw(t, nil, raw, natPort("", published, 80))
+			require.Len(t, devices, 1)
+			assert.Equal(t, name, devices[0].Name)
+		})
+	}
 
 	t.Run("a routed NIC needs a static IPv6 address", func(t *testing.T) {
 		t.Parallel()
