@@ -135,3 +135,49 @@ networks:
 	assert.Contains(t, proxy["connect"], "10.131.245.2:80")
 	assert.Equal(t, "true", proxy["nat"])
 }
+
+// TestE2ERawNATProxy verifies that a proxy device under x-incus-compose.devices
+// reaches Incus with exactly the declared keys.
+func TestE2ERawNATProxy(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+
+	// Created ahead of `up`: a NAT proxy needs a bridge, and raw devices do
+	// not select the network driver.
+	c := projectClient(ctx, t, pn, client.EnsureProjectWithCreate(), client.EnsureProjectWithNetworkDriver("bridge"))
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": `services:
+  web:
+    image: docker.io/nginx:alpine
+    x-incus-compose:
+      devices:
+        proxy-80:
+          type: proxy
+          listen: tcp:0.0.0.0:18370
+          connect: tcp:0.0.0.0:80
+          nat: "true"
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	inst, _, err := conn.GetInstance(ctx, c.IncusProject(), "web-1", nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{
+		"type":    "proxy",
+		"listen":  "tcp:0.0.0.0:18370",
+		"connect": "tcp:0.0.0.0:80",
+		"nat":     "true",
+	}, inst.Devices["proxy-80"])
+}

@@ -910,7 +910,8 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 	// records it nowhere, and a NAT proxy cannot use it at all.
 	for i := range resolved {
 		proxy := &resolved[i].Config.Proxy
-		if resolved[i].Config.DeviceType != InstanceDeviceTypeProxy || proxy.ListenPort != 0 {
+		// An empty Proxy is a raw device from x-incus-compose.devices.
+		if resolved[i].Config.DeviceType != InstanceDeviceTypeProxy || proxy.ListenPort != 0 || *proxy == (InstanceDeviceProxyConfig{}) {
 			continue
 		}
 

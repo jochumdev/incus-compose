@@ -15,6 +15,8 @@ form.
 
 ### Fixed
 
+- Proxy devices under `x-incus-compose.devices` work again: since v1.5.0 `up`
+  failed on them with `bad host port range 0-0`. (by @tallica)
 - `run` one-offs now carry the ic-dns resolver config (`oci.dns.nameservers`,
   `oci.dns.search`), so compose service names resolve in them as they do in
   `up`-created instances. Previously a one-off fell back to the network's

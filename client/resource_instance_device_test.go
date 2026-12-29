@@ -373,6 +373,63 @@ func TestCustomDevice(t *testing.T) {
 	}, config)
 }
 
+// A raw proxy device has no typed Proxy config and keeps exactly the user's keys.
+func TestRawProxyDevice(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		keys map[string]string
+	}{
+		{
+			name: "tcp nat",
+			keys: map[string]string{
+				"type":    "proxy",
+				"listen":  "tcp:0.0.0.0:80",
+				"connect": "tcp:0.0.0.0:80",
+				"nat":     "true",
+			},
+		},
+		{
+			name: "ipv6 udp nat",
+			keys: map[string]string{
+				"type":    "proxy",
+				"listen":  "udp:[::]:443",
+				"connect": "udp:[::]:443",
+				"nat":     "true",
+			},
+		},
+		{
+			name: "unix listen in the instance",
+			keys: map[string]string{
+				"type":    "proxy",
+				"listen":  "unix:/run/docker.sock",
+				"connect": "unix:/var/run/docker.sock",
+				"bind":    "instance",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			device := InstanceDevice{
+				Name: "raw",
+				Config: InstanceDeviceConfig{
+					DeviceType: InstanceDeviceTypeProxy,
+					Extensions: tt.keys,
+				},
+			}
+
+			name, config, err := device.ToIncusDevice()
+			require.NoError(t, err)
+			require.Equal(t, "raw", name)
+			require.Equal(t, tt.keys, config)
+		})
+	}
+}
+
 func testUnmanagedNetwork(name, netType string, managed bool) *Network {
 	net := &Network{
 		BaseResource: NewBaseResource(KindNetwork, name, PriorityNetwork),

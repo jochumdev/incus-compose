@@ -204,6 +204,11 @@ func proxyEndpoint(addr string, port uint32) string {
 func (d *InstanceDevice) toProxyDevice() (map[string]string, error) {
 	cfg := d.Config.Proxy
 
+	// A raw device from x-incus-compose.devices has no typed config.
+	if cfg == (InstanceDeviceProxyConfig{}) && d.Config.Extensions != nil {
+		return maps.Clone(d.Config.Extensions), nil
+	}
+
 	if cfg.ListenPort == 0 {
 		return nil, fmt.Errorf("proxy device %q has no host port claimed", d.Name)
 	}
