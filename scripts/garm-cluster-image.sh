@@ -30,9 +30,9 @@ set -euo pipefail
 # builds it first.
 #
 # The CI runner toolchain (runner user, Go, gotestsum, golangci-lint, just,
-# module cache, registry mirrors) is the same as garm-image.sh provides - this
-# image is a drop-in replacement for a garm-runner-* image when a job needs a
-# clustered OVN backend.
+# module cache, registry mirrors, GitHub runner) is the same as garm-image.sh
+# provides - this image is a drop-in replacement for a garm-runner-* image when
+# a job needs a clustered OVN backend.
 
 if [[ -f .env ]]; then
     # shellcheck source=/dev/null
@@ -47,6 +47,7 @@ ALIAS="${CLUSTER_RUNNER_IMAGE_ALIAS:-garm-runner-cluster}"
 NODE_IMAGE="${CLUSTER_RUNNER_NODE_IMAGE:-ovn-cluster}"
 MODULE_URL="${GARM_MODULE_URL:-https://raw.githubusercontent.com/lxc/incus-compose}"
 MODULE_REF="${GARM_MODULE_REF:-main}"
+RUNNER_VERSION="${GARM_RUNNER_VERSION:-}"
 REGISTRY_DOMAIN="${GARM_REGISTRY_DOMAIN:-${REGISTRY_DOMAIN:-}}"
 APT_CACHER="${APT_CACHER_NG:-}"
 APT_CACHER_PORT="${APT_CACHER_PORT:-3142}"
@@ -83,6 +84,7 @@ Environment:
   CLUSTER_RUNNER_NODE_IMAGE      Node image to embed (default: ${NODE_IMAGE})
   GARM_MODULE_URL                Where go.mod and go.sum come from
   GARM_MODULE_REF                Branch or tag of it to take them from
+  GARM_RUNNER_VERSION            actions/runner release to install (default: ${RUNNER_VERSION:-latest})
   GARM_REGISTRY_DOMAIN           Domain of the OCI mirrors
   INCUS_PROJECT                  Project to build and publish in (default: ${INCUS_PROJECT})
   APT_CACHER_NG                  apt-cacher-ng host or URL
@@ -154,6 +156,7 @@ RAMDISK_SIZE="RAMDISK_SIZE_PLACEHOLDER"
 GO_VERSION="GO_VERSION_PLACEHOLDER"
 MODULE_URL="MODULE_URL_PLACEHOLDER"
 MODULE_REF="MODULE_REF_PLACEHOLDER"
+RUNNER_VERSION="RUNNER_VERSION_PLACEHOLDER"
 REGISTRY_DOMAIN="REGISTRY_DOMAIN_PLACEHOLDER"
 IMAGE_NAME="IMAGE_NAME_PLACEHOLDER"
 NODE_IMAGE="NODE_IMAGE_PLACEHOLDER"
@@ -480,6 +483,34 @@ fi
 
 echo "    runner: ${runner_groups}"
 
+echo "==> Installing the GitHub runner"
+
+# GARM's cloud-init skips both its runner download and installdependencies.sh
+# when /home/runner/actions-runner exists, so both have to happen here.
+if [[ -z "${RUNNER_VERSION}" ]]; then
+    latest_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+        https://github.com/actions/runner/releases/latest)"
+    RUNNER_VERSION="${latest_url##*/v}"
+fi
+
+runner_arch=x64
+if [[ "$(dpkg --print-architecture)" == "arm64" ]]; then
+    runner_arch=arm64
+fi
+
+runner_dir=/home/runner/actions-runner
+curl -fsSL "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${runner_arch}-${RUNNER_VERSION}.tar.gz" \
+    -o /tmp/actions-runner.tar.gz
+mkdir -p "${runner_dir}"
+tar -C "${runner_dir}" -xzf /tmp/actions-runner.tar.gz
+rm -f /tmp/actions-runner.tar.gz
+"${runner_dir}/bin/installdependencies.sh"
+chown -R runner:runner "${runner_dir}"
+
+# Starts the bundled .NET runtime, so a missing library fails the build
+# instead of a job.
+su -l runner -c "'${runner_dir}/bin/Runner.Listener' --version"
+
 echo "==> Warming the module cache from ${MODULE_URL}/${MODULE_REF}"
 
 warm_dir="/tmp/incus-compose-modfiles"
@@ -621,6 +652,7 @@ cat >/etc/garm-runner-image <<STAMP_EOF
 image: ${IMAGE_NAME}
 built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 script: scripts/garm-cluster-image.sh
+runner: ${RUNNER_VERSION}
 node-image: ${NODE_IMAGE}
 STAMP_EOF
 
@@ -672,6 +704,7 @@ echo "${INSTALL_SCRIPT}" |
         -e "s|GO_VERSION_PLACEHOLDER|${GO_VERSION}|g" \
         -e "s|MODULE_URL_PLACEHOLDER|${MODULE_URL}|g" \
         -e "s|MODULE_REF_PLACEHOLDER|${MODULE_REF}|g" \
+        -e "s|RUNNER_VERSION_PLACEHOLDER|${RUNNER_VERSION}|g" \
         -e "s|REGISTRY_DOMAIN_PLACEHOLDER|${REGISTRY_DOMAIN}|g" \
         -e "s|IMAGE_NAME_PLACEHOLDER|${ALIAS}|g" \
         -e "s|NODE_IMAGE_PLACEHOLDER|${NODE_IMAGE}|g" |
