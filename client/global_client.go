@@ -312,12 +312,25 @@ func New(ctx context.Context, opts ...ClientOption) *GlobalClient {
 			return nil
 		}
 
-		var cError *Error
-		if ok := errors.As(err, &cError); ok {
-			return cError.WithResource(r)
+		var errs []error
+		for _, e := range splitJoined(err) {
+			var cErr *Error
+			switch {
+			case !errors.As(e, &cErr):
+				errs = append(errs, ErrUnknown.WithResource(r).Wrap(e))
+			case cErr.Error() == e.Error():
+				errs = append(errs, cErr.WithResource(r))
+			default:
+				// The text around it says what failed, so it stays.
+				errs = append(errs, &Error{sentinel: cErr.sentinel, text: fmt.Sprint(r), wrapped: e, severity: cErr.severity})
+			}
 		}
 
-		return ErrUnknown.WithResource(r).Wrap(err)
+		if len(errs) == 1 {
+			return errs[0]
+		}
+
+		return errors.Join(errs...)
 	}
 
 	c.hookOperation = func(ctx context.Context, action Action, r Resource, args Options, op <-chan incusApi.Operation, err error) error {

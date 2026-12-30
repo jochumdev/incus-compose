@@ -411,18 +411,24 @@ func (c *Client) AddHookDone(hook func(err error) error) {
 	c.hookDone = newHook
 }
 
-// IgnoreError ignores an "warning" errors for the given kind and the rest of the session.
+// IgnoreError drops iErr from what iAction returns for the rest of the session, and keeps the errors joined to it.
 func (c *Client) IgnoreError(iAction Action, iErr error) {
 	c.AddHookAfter(func(_ context.Context, action Action, r Resource, _ Options, err error) error {
-		if err != nil && iAction == action {
-			ok := errors.Is(err, iErr)
-			if ok {
-				c.LogDebug("Ignoring error", "action", action, "kind", r.Kind(), "name", r.Name(), "incus_name", r.IncusName(), "created", r.Created(), "error", err)
-				return nil
-			}
+		if iAction != action || !errors.Is(err, iErr) {
+			return err
 		}
 
-		return err
+		var errs error
+		for _, e := range splitJoined(err) {
+			if errors.Is(e, iErr) {
+				c.LogDebug("Ignoring error", "action", action, "kind", r.Kind(), "name", r.Name(), "incus_name", r.IncusName(), "created", r.Created(), "error", e)
+				continue
+			}
+
+			errs = errors.Join(errs, e)
+		}
+
+		return errs
 	})
 }
 

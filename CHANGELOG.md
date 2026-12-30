@@ -46,6 +46,13 @@ form.
 
 ### Fixed
 
+- Failures are shown as errors in the progress output, no longer as warnings.
+  (by @jochumdev)
+- When an action fails for several reasons, all of them are reported, also when
+  one is expected: `down` on a cluster hid a volume it could not delete on one
+  member when the volume was still in use on another. (by @jochumdev)
+- A failed `pre_start` or `post_start` names the service and the hook. (by
+  @jochumdev)
 - Commands that only look, such as `ps`, `list`, `port` and `logs`, change
   nothing on the server. `ps` and `list` deleted the replicas `up --scale`
   added, several wrote missing config, and `logs` created the project. (by

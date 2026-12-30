@@ -17,6 +17,9 @@ resource: a `*client.Error` gets `.WithResource(r)`, anything else becomes
 `ErrUnknown.WithResource(r).Wrap(err)`. So code inside a resource does not add
 it.
 
+Joined errors each get the resource. Text around a `*client.Error`, as in
+`fmt.Errorf("pre_start failed: %w", err)`, is kept.
+
 ## Sentinels
 
 | Error                                  | Meaning                                                                             |
@@ -61,8 +64,10 @@ it.
 `errors.As` gives you the `*client.Error`, `errors.Unwrap` the error it wraps.
 
 Some of these are warnings: `Severity()` returns `slog.LevelWarn` for the
-running, paused and not-ensured ones. `c.IgnoreError(action, err)` drops one for
-the rest of the session, which is how `down` accepts what is already gone.
+running, paused, not-ensured and volume-in-use ones. `client.Severity(err)`
+returns the highest one of joined errors. `c.IgnoreError(action, err)` drops one
+for the rest of the session, which is how `down` accepts what is already gone.
+Errors joined to it are kept.
 
 ## Adding Context
 

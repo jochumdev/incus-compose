@@ -3,9 +3,11 @@ package client
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/lxc/incus-compose/iclient"
 )
@@ -380,4 +382,97 @@ func TestError_Wrap_PreservesForeignSentinel(t *testing.T) {
 	assert.True(t, errors.Is(wrapped, iclient.ErrInstanceBusy), "the sentinel must survive Wrap")
 	assert.True(t, errors.Is(wrapped, ErrOperation), "and so must our own")
 	assert.False(t, errors.Is(wrapped, ErrNotFound))
+}
+
+// ----------------------------------------------------------------------------
+// Severity and joined errors
+// ----------------------------------------------------------------------------
+
+func TestError_Wrap_KeepsSeverity(t *testing.T) {
+	inner := errors.New("inner")
+
+	assert.Equal(t, SeverityError, ErrOperation.Wrap(inner).Severity())
+	assert.Equal(t, SeverityWarn, ErrRunning.Wrap(inner).Severity())
+	assert.Equal(t, SeverityWarn, ErrVolumeInUse.Wrap(inner).Severity())
+}
+
+func TestSeverity(t *testing.T) {
+	inUse := ErrVolumeInUse.Wrap(errors.New("in use"))
+
+	for _, tt := range []struct {
+		name string
+		err  error
+		want slog.Level
+	}{
+		{name: "a plain error", err: errors.New("plain"), want: SeverityError},
+		{name: "a warning", err: ErrRunning, want: SeverityWarn},
+		{name: "a warning with text around", err: fmt.Errorf("starting: %w", ErrRunning), want: SeverityWarn},
+		{name: "joined warnings", err: errors.Join(ErrRunning, inUse), want: SeverityWarn},
+		{name: "an error after a warning", err: errors.Join(inUse, ErrOperation), want: SeverityError},
+		{name: "a plain error after a warning", err: errors.Join(inUse, errors.New("plain")), want: SeverityError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, Severity(tt.err))
+		})
+	}
+}
+
+func TestHookAfter_KeepsTheWholeError(t *testing.T) {
+	c := NewOfflineClient(t.Context(), "errors-test")
+	c.hookAfter = c.globalClient.hookAfter
+	r, err := c.Resource(KindStorageVolume, "data", &StorageVolumeConfig{})
+	require.NoError(t, err)
+	rn := fmt.Sprint(r)
+	busy := fmt.Errorf("%w: %w", iclient.ErrVolumeInUse, errors.New("from incus"))
+
+	for _, tt := range []struct {
+		name string
+		err  error
+		is   []error
+		want string
+	}{
+		{name: "an error", err: ErrDelete, is: []error{ErrDelete}, want: "delete failed: " + rn},
+		{name: "a plain error", err: busy, is: []error{ErrUnknown, iclient.ErrVolumeInUse}, want: "unknown: " + rn + ": " + busy.Error()},
+		{
+			name: "text around an error",
+			err:  fmt.Errorf(`service "x" pre_start[0] failed: %w`, ErrOperation),
+			is:   []error{ErrOperation},
+			want: rn + `: service "x" pre_start[0] failed: in an operation`,
+		},
+		{
+			name: "joined errors",
+			err:  errors.Join(ErrVolumeInUse.Wrap(busy), errors.New("disk on fire")),
+			is:   []error{ErrVolumeInUse, iclient.ErrVolumeInUse, ErrUnknown},
+			want: "volume still in use: " + rn + ": " + busy.Error() + "\nunknown: " + rn + ": disk on fire",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := c.hookAfter(t.Context(), ActionDelete, r, Options{}, tt.err)
+			for _, is := range tt.is {
+				require.ErrorIs(t, got, is)
+			}
+			assert.EqualError(t, got, tt.want)
+		})
+	}
+}
+
+func TestIgnoreError_KeepsWhatItIsJoinedTo(t *testing.T) {
+	c := NewOfflineClient(t.Context(), "errors-test")
+	c.hookAfter = c.globalClient.hookAfter
+	c.IgnoreError(ActionDelete, ErrVolumeInUse)
+	r, err := c.Resource(KindStorageVolume, "data", &StorageVolumeConfig{})
+	require.NoError(t, err)
+
+	inUse := ErrVolumeInUse.Wrap(fmt.Errorf("%w: %w", iclient.ErrVolumeInUse, errors.New("from incus")))
+	failed := errors.New("disk on fire")
+
+	require.NoError(t, c.hookAfter(t.Context(), ActionDelete, r, Options{}, inUse))
+	require.NoError(t, c.hookAfter(t.Context(), ActionDelete, r, Options{}, errors.Join(inUse, inUse)))
+	require.ErrorIs(t, c.hookAfter(t.Context(), ActionStop, r, Options{}, inUse), ErrVolumeInUse)
+
+	for _, err := range []error{errors.Join(inUse, failed), errors.Join(failed, inUse)} {
+		got := c.hookAfter(t.Context(), ActionDelete, r, Options{}, err)
+		require.ErrorIs(t, got, failed)
+		require.NotErrorIs(t, got, ErrVolumeInUse)
+	}
 }

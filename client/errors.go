@@ -97,7 +97,7 @@ func (e *Error) Unwrap() error {
 
 // Wrap wraps another error, preserving the sentinel identity.
 func (e *Error) Wrap(wrapped error) *Error {
-	return &Error{sentinel: e.sentinel, text: e.text, wrapped: wrapped}
+	return &Error{sentinel: e.sentinel, text: e.text, wrapped: wrapped, severity: e.severity}
 }
 
 // Is implements errors.Is() support by comparing sentinel pointers.
@@ -115,6 +115,39 @@ func (e *Error) As(target any) bool {
 		return true
 	}
 	return false
+}
+
+// Severity returns the highest severity among the errors joined in err.
+func Severity(err error) slog.Level {
+	severity := SeverityWarn
+	for _, e := range splitJoined(err) {
+		var cErr *Error
+		if !errors.As(e, &cErr) {
+			return SeverityError
+		}
+
+		severity = max(severity, cErr.Severity())
+	}
+
+	return severity
+}
+
+// splitJoined returns the errors joined in err. An *Error stays whole, and so does a
+// join without one: fmt.Errorf("%w: %w") looks the same, and is a single failure.
+func splitJoined(err error) []error {
+	joined, ok := err.(interface{ Unwrap() []error })
+
+	var cErr *Error
+	if !ok || !errors.As(err, &cErr) {
+		return []error{err}
+	}
+
+	var errs []error
+	for _, e := range joined.Unwrap() {
+		errs = append(errs, splitJoined(e)...)
+	}
+
+	return errs
 }
 
 var (
@@ -214,7 +247,7 @@ var (
 
 	// ErrVolumeInUse indicates a volume that still has users, which for one
 	// several instances share is every delete but the last.
-	ErrVolumeInUse = NewError("volume still in use")
+	ErrVolumeInUse = NewError("volume still in use").WithSeverity(SeverityWarn)
 
 	// ErrCreate indicates a resource creation error.
 	ErrCreate = NewError("create failed")
