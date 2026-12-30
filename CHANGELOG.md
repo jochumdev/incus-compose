@@ -46,6 +46,8 @@ form.
 
 ### Fixed
 
+- `--index` on `exec`, `cp` and `port` no longer deletes the replicas
+  `up --scale` added beyond the compose file's count. (by @jochumdev)
 - An invalid `--scale` such as `web`, `web=x` or `web=-1` is an error, as in
   docker compose, instead of being ignored; so is a service the project does not
   have on `up`. (by @jochumdev)

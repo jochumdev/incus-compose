@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -94,7 +95,8 @@ func loadProject(ctx context.Context, cmd *cli.Command, opts ...client.EnsurePro
 // serviceInstance resolves a compose service and replica index to its ensured
 // instance.
 func serviceInstance(ctx context.Context, c *client.Client, p *project.Project, service string, index int) (*client.Instance, error) {
-	allResources, err := p.Resources(ctx, c)
+	// Without KeepSurplus the ensure below deletes a replica `up --scale` added.
+	allResources, err := p.Resources(ctx, c, project.ResourcesKeepSurplus())
 	if err != nil {
 		c.LogError("Getting project resources", "error", err)
 		return nil, errLogged.Wrap(err)
@@ -113,6 +115,11 @@ func serviceInstance(ctx context.Context, c *client.Client, p *project.Project, 
 			instances = append(instances, i)
 		}
 	}
+
+	// Surplus replicas come highest first; shorter names first puts web-2 before web-10.
+	slices.SortStableFunc(instances, func(a, b *client.Instance) int {
+		return cmp.Or(cmp.Compare(len(a.IncusName()), len(b.IncusName())), cmp.Compare(a.IncusName(), b.IncusName()))
+	})
 
 	if len(instances) == 0 {
 		c.LogError("No instance for service", "service", service)
