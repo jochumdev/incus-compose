@@ -33,9 +33,6 @@ flowchart LR
     R -->|on a cache miss| U3[registry.gitlab.com]
 ```
 
-The files for this example are on
-[Github](https://github.com/lxc/incus-compose/tree/main/examples/oci-registry-cache).
-
 ## Setup
 
 ### 1. Expose the cache via a reverse proxy

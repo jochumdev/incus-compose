@@ -77,8 +77,8 @@ registries with `incus remote add` overrides its built-in address, so
 compose file does not change. See
 [Images](compose-compatibility/differences.md#images) for the commands,
 resolution and registry authentication, and
-[OCI Registry Cache](examples/oci-registry-cache.md) for running the
-pull-through cache itself on Incus.
+[OCI Registry Cache](https://github.com/lxc/incus-compose/tree/main/examples/oci-registry-cache)
+for running the pull-through cache itself on Incus.
 
 The two incus-compose images need the same treatment, since `ghcr.io` is a
 different upstream:

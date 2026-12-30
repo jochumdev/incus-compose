@@ -3,9 +3,6 @@
 [Kimai](https://www.kimai.org/en/), an open-source time-tracking application,
 backed by MariaDB.
 
-The files for this example are on
-[Github](https://github.com/lxc/incus-compose/tree/main/examples/kimai).
-
 ## The example
 
 Two services: `mariadb` and `kimai`. Database credentials are passed as Compose

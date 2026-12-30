@@ -163,8 +163,7 @@ All docs: [incus-compose.org/compose](https://incus-compose.org/compose/)
 
 ### Examples
 
-Descriptions are in our [docs](https://incus-compose.org/compose/examples) while
-the files are in [examples](examples/).
+The files and their descriptions are in [examples](examples/).
 
 ## Support and community
 

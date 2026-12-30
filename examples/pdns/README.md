@@ -12,9 +12,6 @@ zone, backed by MariaDB here.
 [PowerDNS-Admin](https://github.com/PowerDNS-Admin/PowerDNS-Admin) is a web
 interface for managing its zones and records.
 
-The files for this example are on
-[Github](https://github.com/lxc/incus-compose/tree/main/examples/pdns).
-
 ## The example
 
 | Service          | Role                                                    | Static IP  |
