@@ -376,7 +376,7 @@ func healthdEnsure(ctx context.Context, hc *client.Client, stack *client.Stack, 
 		downStack := client.NewStack(hc, client.StackSortDescending(), client.StackWorkers(params.stackWorkers))
 
 		for _, r := range hResources {
-			if r.Kind() != client.KindNetwork && r.Kind() != client.KindImage {
+			if r.Kind() != client.KindNetwork && r.Kind() != client.KindImage && r.Kind() != client.KindStorageVolume {
 				downStack.Add(r)
 			}
 		}

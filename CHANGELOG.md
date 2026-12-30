@@ -34,6 +34,9 @@ form.
   `up`-created instances. Previously a one-off fell back to the network's
   default resolver, which on OVN networks answers instance names only. (by
   @jochumdev)
+- Replacing `ic-healthd` with a newer image keeps its storage volume, so the
+  sidecar keeps its certificate instead of enrolling a new one and leaving the
+  old one in the trust store. (by @jochumdev)
 
 ## [v1.5.2] - 2026-12-26
 
