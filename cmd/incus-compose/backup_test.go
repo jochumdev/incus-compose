@@ -350,6 +350,70 @@ func TestE2EBackupCreateDuplicateName(t *testing.T) {
 	assertNoLockFile(t, bp)
 }
 
+func TestE2EBackupCreateFailureRestartsServices(t *testing.T) {
+	testlib.SkipE2E(t)
+	testlib.SkipLocal(t)
+	t.Parallel()
+
+	compose := testlib.Fixture(t, "with-backup", "compose.yaml")
+	projectDir := t.TempDir()
+
+	ctx := t.Context()
+	pn := t.Name()
+
+	t.Cleanup(func() {
+		_, err := testlib.RunCompose(context.Background(), t, pn, "", nil, "-f", compose, "down", "--project")
+		if err != nil {
+			t.Errorf("cleaning up project %s: %v", pn, err)
+		}
+
+		deleteBackupProject(context.Background(), t, pn)
+	})
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "--project-directory", projectDir, "-f", compose, "up", "--detach")
+	require.NoError(t, err)
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "--project-directory", projectDir, "-f", compose, "backup", "create", "--live")
+	require.NoError(t, err)
+
+	bp := openBackupProject(ctx, t, pn)
+	defer func() { _ = bp.Done() }()
+
+	entries := readBackupManifest(t, bp)
+	require.Len(t, entries, 1)
+	require.Len(t, entries[0].Volumes, 1)
+	mirror := entries[0].Volumes[0].Backup
+
+	conn, err := bp.Connection()
+	require.NoError(t, err)
+
+	// A block volume under the mirror's name makes the copy fail, which is after the stop.
+	err = conn.DeleteStoragePoolVolume(ctx, bp.IncusProject(), mirror.Pool, "custom", mirror.Name, nil)
+	require.NoError(t, err)
+
+	err = conn.CreateStoragePoolVolume(ctx, bp.IncusProject(), mirror.Pool, incusApi.StorageVolumesPost{
+		Name:             mirror.Name,
+		Type:             "custom",
+		ContentType:      "block",
+		StorageVolumePut: incusApi.StorageVolumePut{Config: map[string]string{"size": "16MiB"}},
+	}, nil)
+	require.NoError(t, err)
+
+	c := projectClient(ctx, t, pn)
+	before, _, err := conn.GetInstance(ctx, c.IncusProject(), "app-1", nil)
+	require.NoError(t, err)
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "--project-directory", projectDir, "-f", compose, "backup", "create")
+	require.ErrorContains(t, err, "Backing up resources")
+
+	after, _, err := conn.GetInstance(ctx, c.IncusProject(), "app-1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "Running", after.Status, "a failed backup must start the services again")
+	assert.NotEqual(t, before.LastUsedAt, after.LastUsedAt, "the backup must have stopped the service first")
+	assert.Len(t, readBackupManifest(t, bp), 1, "a failed backup must not be recorded")
+	assertNoLockFile(t, bp)
+}
+
 func TestE2EBackupCreateIncremental(t *testing.T) {
 	testlib.SkipE2E(t)
 	testlib.SkipLocal(t)

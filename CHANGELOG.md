@@ -82,6 +82,8 @@ form.
   resolution was lost on every `up`. (by @jochumdev)
 - Proxy devices under `x-incus-compose.devices` work again: since v1.5.0 `up`
   failed on them with `bad host port range 0-0`. (by @tallica)
+- `backup create` starts the services again when the backup fails, instead of
+  leaving them stopped. (by @jochumdev)
 - `nat: true` works with an IPv6 `host_ip`, and on a port listed after one
   without it; both failed when creating the instance. (by @tallica)
 - `run` one-offs now carry the ic-dns resolver config (`oci.dns.nameservers`,
