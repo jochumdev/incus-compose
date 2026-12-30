@@ -4,9 +4,8 @@ set -euo pipefail
 # This script is released into the public domain or under CC0-1.0.
 # Use it however you want, no restrictions.
 
-# Rebuilds the ic-runner project and its "runner" container from nothing, the
-# steps of docs/developer/github-runner.md as far as they go without a
-# GitHub registration token.
+# Rebuilds the ic-runner project and its "runner" container from nothing, as
+# far as that goes without a GitHub registration token.
 #
 # The GitHub Actions runner is unpacked into ~/gh01 and copied to gh02, gh03 and
 # gh04. Registering and starting them needs a token, so that is left to do by

@@ -91,7 +91,6 @@ nav:
       - Progress: developer/progress.md
       - Testing Guide: developer/testing.md
       - iclient: developer/iclient.md
-      - GitHub Actions runner: developer/github-runner.md
       - ievent:
           - ievent: developer/ievent/index.md
           - debounce: developer/ievent/debounce.md
