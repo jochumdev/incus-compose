@@ -136,7 +136,7 @@ func (r *Profile) Ensure(ctx context.Context, opts ...Option) error {
 	// Try to get existing
 	err = r.get(ctx)
 	if err == nil {
-		if r.Config.SourceProfile != "" {
+		if r.Config.SourceProfile != "" && !r.client.globalClient.readOnly.Load() {
 			err = r.updateFromSource(ctx)
 		}
 		err = r.client.hookAfter(ctx, ActionEnsure, r, options, err)

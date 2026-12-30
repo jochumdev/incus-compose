@@ -1,0 +1,174 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/lxc/incus-compose/client"
+	"github.com/lxc/incus-compose/internal/testlib"
+)
+
+// TestE2EReadCommandsChangeNothing edits the compose file after up, so a read
+// command that ensures what the file asks for shows up in the server's state.
+func TestE2EReadCommandsChangeNothing(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+	testlib.SkipLocalStorageCluster(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+	before := `services:
+  web:
+    image: docker.io/alpine:edge
+    volumes: ["data:/data"]
+    x-incus:
+      oci.entrypoint: sh
+volumes:
+  data:
+`
+	after := `x-incus:
+  user.added: later
+services:
+  web:
+    image: docker.io/alpine:edge
+    volumes: ["data:/data"]
+    x-incus:
+      oci.entrypoint: sh
+      user.added: later
+volumes:
+  data:
+`
+	dir := testlib.WriteTempFiles(t, map[string]string{"compose.yaml": before})
+	compose := filepath.Join(dir, "compose.yaml")
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+	t.Cleanup(func() { deleteBackupProject(context.Background(), t, testlib.ProjectName(pn)) })
+
+	for _, args := range [][]string{
+		{"up", "--detach", "--no-healthd", "--no-dns"},
+		{"backup", "create"},
+		{"up", "--detach", "--no-healthd", "--no-dns", "--scale", "web=3"},
+	} {
+		_, err := testlib.RunCompose(ctx, t, pn, "", nil, append([]string{"-f", compose}, args...)...)
+		require.NoError(t, err, args)
+	}
+	require.NoError(t, os.WriteFile(compose, []byte(after), 0o600))
+
+	c := projectClient(ctx, t, pn)
+	conn, err := c.Connection()
+	require.NoError(t, err)
+
+	state := func() string {
+		project, _, err := conn.GetProject(ctx, c.IncusProject())
+		require.NoError(t, err)
+		instances, err := conn.GetInstances(ctx, c.IncusProject(), nil)
+		require.NoError(t, err)
+		networks, err := conn.GetNetworks(ctx, c.IncusProject())
+		require.NoError(t, err)
+
+		// Incus lists the users in no particular order.
+		for i := range networks {
+			slices.Sort(networks[i].UsedBy)
+		}
+
+		out := map[string]any{"project": project.Config, "networks": networks}
+		for _, inst := range instances {
+			out[inst.Name] = []any{inst.Status, inst.Config, inst.Devices}
+		}
+		text, err := json.MarshalIndent(out, "", " ")
+		require.NoError(t, err)
+		return string(text)
+	}
+
+	want := state()
+	for _, name := range []string{"web-1", "web-2", "web-3"} {
+		require.Contains(t, want, `"`+name+`"`)
+	}
+
+	for _, tt := range []struct {
+		args    []string
+		wantErr string
+	}{
+		{args: []string{"ps", "--all"}},
+		{args: []string{"list"}},
+		{args: []string{"ls", "--all"}},
+		{args: []string{"logs"}},
+		{args: []string{"config"}},
+		{args: []string{"port", "--index", "2", "web", "80"}, wantErr: "No published port"},
+		{args: []string{"backup", "list"}},
+		{args: []string{"backup", "verify"}},
+	} {
+		_, err := testlib.RunCompose(ctx, t, pn, "", nil, append([]string{"-f", compose}, tt.args...)...)
+		if tt.wantErr != "" {
+			assert.ErrorContains(t, err, tt.wantErr, tt.args)
+		} else {
+			assert.NoError(t, err, tt.args)
+		}
+		assert.Equal(t, want, state(), "%v must change nothing", tt.args)
+	}
+}
+
+func TestE2EReadCommandsCreateNoProject(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+	cache := client.SanitizeProjectName(testlib.ProjectName(pn) + "-cache")
+	dir := testlib.WriteTempFiles(t, map[string]string{"compose.yaml": "services:\n  web:\n    image: docker.io/alpine:edge\n"})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	gc, err := client.NewTestClient(ctx)
+	require.NoError(t, err)
+	require.NoError(t, gc.Connect())
+	conn, err := gc.Connection()
+	require.NoError(t, err)
+
+	for _, args := range [][]string{{"ls"}, {"ps"}, {"list"}, {"logs"}, {"port", "web", "80"}, {"backup", "list"}} {
+		_, err := testlib.RunCompose(ctx, t, pn, "", nil, append([]string{"-f", compose, "--image-cache", cache}, args...)...)
+		if args[0] == "ls" {
+			require.NoError(t, err)
+		} else {
+			require.Error(t, err, args)
+		}
+
+		for _, name := range []string{cache, client.SanitizeProjectName(testlib.ProjectName(pn))} {
+			_, _, err := conn.GetProject(ctx, name)
+			if !assert.Error(t, err, "%v must not create the project %s", args, name) {
+				_ = conn.DeleteProject(ctx, name, nil)
+			}
+		}
+	}
+}
+
+func TestE2EPauseKeepsScaledReplicas(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+	testlib.SkipLocalStorageCluster(t)
+
+	ctx := t.Context()
+	pn := t.Name()
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"compose.yaml": "services:\n  web:\n    image: docker.io/alpine:edge\n    x-incus:\n      oci.entrypoint: sh\n",
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach", "--no-healthd", "--no-dns", "--scale", "web=2")
+	require.NoError(t, err)
+	c := projectClient(ctx, t, pn)
+
+	for _, step := range []struct{ command, status string }{{"pause", "Frozen"}, {"unpause", "Running"}} {
+		_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, step.command)
+		require.NoError(t, err)
+		for _, name := range []string{"web-1", "web-2"} {
+			require.Equal(t, step.status, instanceStatus(t, c, name), "%s after %s", name, step.command)
+		}
+	}
+}

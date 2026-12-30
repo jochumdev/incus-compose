@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/avast/retry-go/v5"
@@ -211,6 +212,8 @@ type GlobalClient struct {
 	unix       bool
 	connected  bool
 	restricted bool
+
+	readOnly atomic.Bool
 
 	// Read once at connect: GetServer memoizes into the shared *ProtocolIncus,
 	// so calling it per service/network/port both races and re-queries.
@@ -528,6 +531,12 @@ func (c *GlobalClient) Connect() error {
 	return c.setupImageCache()
 }
 
+// SetReadOnly makes Connect, EnsureProject and an Ensure without OptionCreate
+// only fetch: they create, update and remove nothing. Set it before Connect.
+func (c *GlobalClient) SetReadOnly() {
+	c.readOnly.Store(true)
+}
+
 // Connection returns the connection scoped to the default project, safe for concurrent use.
 func (c *GlobalClient) Connection() (*iclient.Connection, error) {
 	c.mu.Lock()
@@ -635,6 +644,9 @@ func (c *GlobalClient) setupImageCache() error {
 	if c.config.CacheProject != "" {
 		// Use dedicated cache project (create if needed)
 		cacheClient, err := c.EnsureProject(c.config.CacheProject, EnsureProjectWithCreate())
+		if err != nil && c.readOnly.Load() && errors.Is(err, ErrNotFound) {
+			return nil
+		}
 		if err != nil {
 			// Try again without create for parallel creates.
 			cacheClient, err = c.EnsureProject(c.config.CacheProject)
@@ -1044,6 +1056,9 @@ func (c *GlobalClient) EnsureProject(name string, opts ...EnsureProjectOption) (
 	c.projectsMu.Unlock()
 
 	p, err := c.getProject(name)
+	if err == nil && c.readOnly.Load() {
+		return p, nil
+	}
 	if err == nil {
 		// Same reason as Instance.addMissingConfig.
 		err = c.AddMissingProjectConfig(name, options.config)
@@ -1054,7 +1069,7 @@ func (c *GlobalClient) EnsureProject(name string, opts ...EnsureProjectOption) (
 		return p, nil
 	}
 
-	if !options.create {
+	if !options.create || c.readOnly.Load() {
 		return nil, ErrNotFound.WithKindName(KindProject, name).Wrap(err)
 	}
 

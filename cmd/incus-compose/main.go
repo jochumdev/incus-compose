@@ -512,6 +512,18 @@ func clientFromContext(ctx context.Context) (*client.GlobalClient, error) {
 	return c, nil
 }
 
+// readOnly is the Before of the commands that only look: nothing they reach may
+// change the server.
+func readOnly(ctx context.Context, _ *cli.Command) (context.Context, error) {
+	c, err := clientFromContext(ctx)
+	if err == nil {
+		c.SetReadOnly()
+	}
+
+	// Shell completion gets here without a client; an action asks for its own.
+	return ctx, nil
+}
+
 func noColor(ctx context.Context) bool {
 	if ctx.Value(noColorKey{}) == nil {
 		return false

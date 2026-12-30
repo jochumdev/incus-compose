@@ -204,6 +204,7 @@ func newLsCommand() *cli.Command {
 				Sources: cli.EnvVars("INCUS_COMPOSE_LS_FILTER"),
 			},
 		},
+		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.Args().Len() > 0 {
 				return errors.New("ls takes no arguments")

@@ -54,6 +54,7 @@ func newBackupVerifyCommand() *cli.Command {
 			},
 			backupPoolFlag(),
 		},
+		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			p, c, err := loadProject(ctx, cmd)
 			if err != nil {

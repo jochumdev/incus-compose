@@ -625,9 +625,14 @@ func (r *Instance) ensure(ctx context.Context, opts ...Option) (bool, error) {
 	// Check if exists
 	err := r.fetch(ctx, nil)
 	if err == nil {
+		readOnly := r.client.globalClient.readOnly.Load()
+
 		// Keys only: a changed value still needs --recreate.
-		if addErr := r.addMissingConfig(ctx); addErr != nil {
-			return false, r.client.hookAfter(ctx, ActionEnsure, r, options, addErr)
+		if !readOnly {
+			addErr := r.addMissingConfig(ctx)
+			if addErr != nil {
+				return false, r.client.hookAfter(ctx, ActionEnsure, r, options, addErr)
+			}
 		}
 
 		// The volumes it carries outlive the run that made them.
@@ -643,7 +648,7 @@ func (r *Instance) ensure(ctx context.Context, opts ...Option) (bool, error) {
 		err = r.ensured()
 		err = r.client.hookAfter(ctx, ActionEnsure, r, options, err)
 
-		return err == nil && r.deleteMarked, err
+		return err == nil && r.deleteMarked && !readOnly, err
 	}
 
 	if !options.Create {
