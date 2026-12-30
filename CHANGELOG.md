@@ -15,6 +15,10 @@ form.
 
 ### Changed
 
+- Seeded directory bind mounts (`x-incus-compose.seed: true`) are re-seeded on
+  `start` as well as `up`, so `stop`, edit the source directory, `start`
+  refreshes the volume; `restart` re-seeds too. Matching files are overwritten,
+  other files in the volume are left untouched. (by @jochumdev)
 - Published ports with `nat: true` and no host IP now listen on IPv6 as well as
   IPv4, as in Docker. Existing instances change when they are recreated; set
   `host_ip: 0.0.0.0` to stay on IPv4 only. (by @tallica)

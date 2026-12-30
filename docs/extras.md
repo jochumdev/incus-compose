@@ -296,8 +296,8 @@ The source is read by incus-compose, on the machine you run it from, and must
 exist there. What happens next depends on what it is:
 
 - **A directory** becomes a custom storage volume, filled from the directory on
-  **every `up`**, overwriting matching files in the volume while leaving any
-  other files there untouched.
+  **every `up` and `start`**, overwriting matching files in the volume while
+  leaving any other files there untouched.
 - **A single file** is pushed into the instance on **every start**, while it is
   still stopped, overwriting what is there. Handy for a config or a key you want
   refreshed each time.
