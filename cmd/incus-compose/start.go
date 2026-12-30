@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,9 +20,8 @@ import (
 type startArgs struct {
 	Services []string
 	WithDeps bool
-	// Scale holds the invocation's --scale overrides, so the replicas an
-	// earlier `up --scale` created are in scope and none of them is marked
-	// surplus for the ensure pass below to delete.
+	// Scale holds the invocation's --scale overrides. The surplus replicas of
+	// the services it names are deleted, all others are kept.
 	Scale    map[string]int
 	Timeout  time.Duration
 	Workers  int
@@ -85,8 +85,13 @@ func start(ctx context.Context, p *project.Project, c *client.Client, args start
 		}
 	}
 
-	// Only a --scale for a service may remove its replicas.
-	resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale), project.ResourcesKeepUnscaled())
+	resourceOpts := []project.ResourcesOption{project.ResourcesScale(args.Scale)}
+	// Only a --scale for a service may remove its replicas, and no name means all.
+	if len(args.Scale) > 0 {
+		resourceOpts = append(resourceOpts, project.ResourcesRemoveSurplus(slices.Collect(maps.Keys(args.Scale))...))
+	}
+
+	resources, err := p.Resources(ctx, c, resourceOpts...)
 	if err != nil {
 		c.LogError("Getting project resources in reCreate", "error", err)
 		return errLogged.Wrap(err)

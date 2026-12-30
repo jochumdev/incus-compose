@@ -40,8 +40,7 @@ func pause(ctx context.Context, p *project.Project, c *client.Client, action cli
 		defer progress.Stop(c)
 	}
 
-	// Without KeepSurplus the ensure below deletes a replica `up --scale` added.
-	resources, err := p.Resources(ctx, c, project.ResourcesKeepSurplus())
+	resources, err := p.Resources(ctx, c)
 	if err != nil {
 		c.LogError("Getting project resources", "error", err)
 		return errLogged.Wrap(err)

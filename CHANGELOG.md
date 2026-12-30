@@ -53,9 +53,13 @@ form.
 - `stop`, `kill`, `start` and `restart` no longer delete the replicas
   `up --scale` added, unless their own `--scale` names the service. (by
   @jochumdev)
-- `pause`, `unpause` and `--index` on `exec`, `cp` and `port` no longer delete
-  the replicas `up --scale` added beyond the compose file's count. (by
-  @jochumdev)
+- `pause`, `unpause`, `run`, `backup restore` and `--index` on `exec`, `cp` and
+  `port` no longer delete the replicas `up --scale` added beyond the compose
+  file's count. (by @jochumdev)
+- `down` stops the replicas `up --scale` added within `--timeout`, like all
+  others, instead of deleting them up front. (by @jochumdev)
+- `run` no longer fails with "resource is already running" when a dependency is
+  already up. (by @jochumdev)
 - An invalid `--scale` such as `web`, `web=x` or `web=-1` is an error, as in
   docker compose, instead of being ignored; so is a service the project does not
   have on `up`. (by @jochumdev)

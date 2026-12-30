@@ -472,7 +472,7 @@ func newUpCommand() *cli.Command {
 				}
 			}
 
-			resources, err := p.Resources(ctx, c, project.ResourcesScale(scale))
+			resources, err := p.Resources(ctx, c, project.ResourcesScale(scale), project.ResourcesRemoveSurplus())
 			if err != nil {
 				c.LogError("Getting project resources in reCreate", "error", err)
 				return errLogged.Wrap(err)
@@ -966,7 +966,7 @@ func recreateStaleInstances(ctx context.Context, p *project.Project, c *client.C
 
 		// Delete drops them from the client, so Start below runs on
 		// the resources this rebuild registers rather than the dead ones.
-		resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale))
+		resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale), project.ResourcesRemoveSurplus())
 		if err != nil {
 			c.LogError("Getting project resources after the teardown", "error", err)
 			return nil, nil, errLogged.Wrap(err)

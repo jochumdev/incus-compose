@@ -205,3 +205,72 @@ volumes:
 		assert.Equal(t, want, ok, name)
 	}
 }
+
+// TestE2ERunRestoreKeepReplicas covers the commands that ensure
+// instances only on the way to their own job.
+func TestE2ERunRestoreKeepReplicas(t *testing.T) {
+	t.Parallel()
+	testlib.SkipE2E(t)
+	testlib.SkipLocalStorageCluster(t)
+
+	dir := testlib.WriteTempFiles(t, map[string]string{"compose.yaml": `services:
+  web:
+    image: docker.io/alpine:edge
+    volumes: ["data:/data"]
+    x-incus:
+      oci.entrypoint: sh
+  job:
+    image: docker.io/alpine:edge
+    depends_on: [web]
+volumes:
+  data:
+`})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	for _, tt := range []struct {
+		name    string
+		before  []string
+		args    []string
+		wantErr string
+	}{
+		{name: "run on running", args: []string{"run", "--rm", "-T", "job", "true"}},
+		{name: "run on stopped", before: []string{"kill", "web"}, args: []string{"run", "--rm", "-T", "job", "true"}},
+		{name: "restore", before: []string{"backup", "create", "--live"}, args: []string{"backup", "restore", "--yes"}, wantErr: "web-2"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			pn := t.Name()
+			testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+			t.Cleanup(func() { deleteBackupProject(context.Background(), t, testlib.ProjectName(pn)) })
+
+			run := func(args ...string) error {
+				_, err := testlib.RunCompose(ctx, t, pn, "", nil, append([]string{"-f", compose}, args...)...)
+				return err
+			}
+
+			require.NoError(t, run("up", "--detach", "--no-healthd", "--no-dns", "--scale", "web=2", "web"))
+			if tt.before != nil {
+				require.NoError(t, run(tt.before...))
+			}
+
+			err := run(tt.args...)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, "Refusing to restore")
+				require.ErrorContains(t, err, tt.wantErr)
+			} else {
+				assert.NoError(t, err)
+			}
+
+			c := projectClient(ctx, t, testlib.ProjectName(pn))
+			for _, name := range []string{"web-1", "web-2"} {
+				ok, err := c.InstanceExists(name)
+				require.NoError(t, err)
+				if assert.True(t, ok, "%s must survive", name) {
+					assert.Equal(t, "Running", instanceStatus(t, c, name), name)
+				}
+			}
+		})
+	}
+}
