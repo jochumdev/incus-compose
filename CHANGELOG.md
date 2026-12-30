@@ -40,6 +40,10 @@ form.
 - `up` no longer shows a warning for a shared sidecar that is already running;
   the progress renderer saw `ErrRunning` before the ignore hook could suppress
   it. (by @jochumdev)
+- `ic-healthd` status no longer stays `stopped` after a second `incus restart`:
+  the event enricher's dedup dropped the second `instance-restarted` event as a
+  duplicate of the first. Lifecycle transitions (started, stopped, restarted,
+  paused, resumed, shutdown) now always pass through. (by @jochumdev)
 
 ## [v1.5.2] - 2026-12-26
 
