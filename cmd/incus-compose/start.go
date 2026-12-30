@@ -85,7 +85,8 @@ func start(ctx context.Context, p *project.Project, c *client.Client, args start
 		}
 	}
 
-	resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale))
+	// Only a --scale for a service may remove its replicas.
+	resources, err := p.Resources(ctx, c, project.ResourcesScale(args.Scale), project.ResourcesKeepUnscaled())
 	if err != nil {
 		c.LogError("Getting project resources in reCreate", "error", err)
 		return errLogged.Wrap(err)

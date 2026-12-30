@@ -147,28 +147,61 @@ func TestE2EReadCommandsCreateNoProject(t *testing.T) {
 	}
 }
 
-func TestE2EPauseKeepsScaledReplicas(t *testing.T) {
+// TestE2EScaledReplicasSurvive pins that only a --scale removes the replicas
+// an earlier up --scale added.
+func TestE2EScaledReplicasSurvive(t *testing.T) {
 	t.Parallel()
 	testlib.SkipE2E(t)
 	testlib.SkipLocalStorageCluster(t)
 
 	ctx := t.Context()
 	pn := t.Name()
-	dir := testlib.WriteTempFiles(t, map[string]string{
-		"compose.yaml": "services:\n  web:\n    image: docker.io/alpine:edge\n    x-incus:\n      oci.entrypoint: sh\n",
-	})
+	dir := testlib.WriteTempFiles(t, map[string]string{"compose.yaml": `services:
+  web:
+    image: docker.io/alpine:edge
+    volumes: ["data:/data"]
+    x-incus:
+      oci.entrypoint: sh
+  other:
+    image: docker.io/alpine:edge
+    x-incus:
+      oci.entrypoint: sh
+volumes:
+  data:
+`})
 	compose := filepath.Join(dir, "compose.yaml")
 	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+	t.Cleanup(func() { deleteBackupProject(context.Background(), t, testlib.ProjectName(pn)) })
 
-	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach", "--no-healthd", "--no-dns", "--scale", "web=2")
-	require.NoError(t, err)
+	run := func(args ...string) {
+		_, err := testlib.RunCompose(ctx, t, pn, "", nil, append([]string{"-f", compose}, args...)...)
+		require.NoError(t, err, args)
+	}
+	run("up", "--detach", "--no-healthd", "--no-dns", "--scale", "web=2", "--scale", "other=2")
 	c := projectClient(ctx, t, pn)
 
-	for _, step := range []struct{ command, status string }{{"pause", "Frozen"}, {"unpause", "Running"}} {
-		_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, step.command)
-		require.NoError(t, err)
-		for _, name := range []string{"web-1", "web-2"} {
-			require.Equal(t, step.status, instanceStatus(t, c, name), "%s after %s", name, step.command)
+	for _, step := range []struct {
+		args   []string
+		status string
+	}{
+		{args: []string{"pause"}, status: "Frozen"},
+		{args: []string{"unpause"}, status: "Running"},
+		{args: []string{"restart"}, status: "Running"},
+		{args: []string{"backup", "create"}, status: "Running"},
+		{args: []string{"stop"}, status: "Stopped"},
+		{args: []string{"start"}, status: "Running"},
+		{args: []string{"kill"}, status: "Stopped"},
+	} {
+		run(step.args...)
+		for _, name := range []string{"web-1", "web-2", "other-1", "other-2"} {
+			require.Equal(t, step.status, instanceStatus(t, c, name), "%s after %v", name, step.args)
 		}
+	}
+
+	run("stop", "--scale", "web=1")
+	for name, want := range map[string]bool{"web-1": true, "web-2": false, "other-1": true, "other-2": true} {
+		ok, err := c.InstanceExists(name)
+		require.NoError(t, err)
+		assert.Equal(t, want, ok, name)
 	}
 }

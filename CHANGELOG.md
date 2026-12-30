@@ -50,6 +50,9 @@ form.
   nothing on the server. `ps` and `list` deleted the replicas `up --scale`
   added, several wrote missing config, and `logs` created the project. (by
   @jochumdev)
+- `stop`, `kill`, `start` and `restart` no longer delete the replicas
+  `up --scale` added, unless their own `--scale` names the service. (by
+  @jochumdev)
 - `pause`, `unpause` and `--index` on `exec`, `cp` and `port` no longer delete
   the replicas `up --scale` added beyond the compose file's count. (by
   @jochumdev)

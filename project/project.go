@@ -622,6 +622,9 @@ type ResourcesOptions struct {
 
 	// keepSurplus leaves existing replicas outside the desired count unmarked.
 	keepSurplus bool
+
+	// keepUnscaled does so for the services Scale does not name.
+	keepUnscaled bool
 }
 
 // OneOff is the instance `run` builds from a service, in place of the ones the
@@ -667,6 +670,13 @@ func ResourcesScale(scale map[string]int) ResourcesOption {
 func ResourcesKeepSurplus() ResourcesOption {
 	return func(o *ResourcesOptions) {
 		o.keepSurplus = true
+	}
+}
+
+// ResourcesKeepUnscaled is ResourcesKeepSurplus for the services ResourcesScale does not name.
+func ResourcesKeepUnscaled() ResourcesOption {
+	return func(o *ResourcesOptions) {
+		o.keepUnscaled = true
 	}
 }
 
@@ -808,7 +818,8 @@ func (p *Project) Resources(ctx context.Context, c *client.Client, opts ...Resou
 					continue
 				}
 
-				if !options.keepSurplus {
+				_, scaled := options.Scale[service.Name]
+				if !options.keepSurplus && (scaled || !options.keepUnscaled) {
 					surplus.MarkDelete()
 				}
 				result[service.Name] = append(result[service.Name], surplus)
