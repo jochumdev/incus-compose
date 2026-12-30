@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 200" width="720" height="200" role="img" aria-label="incus-compose">
+  <title>incus-compose</title>
+
+  <!-- Isometric 3-plate stack icon -->
+  <g transform="translate(16, 16) scale(0.65625)">
+    <polygon points="128,136 226,189 128,242 30,189" fill="#000000" fill-opacity="0.28"/>
+
+    <g id="plate-bottom">
+      <polygon points="128,108 224,160 128,212 32,160" fill="#B95335"/>
+      <polygon points="128,108 206,150 128,192 50,150" fill="#2A140D" fill-opacity="0.22"/>
+      <polygon points="32,160 128,212 128,230 32,178" fill="#9E4228"/>
+      <polygon points="128,212 224,160 224,178 128,230" fill="#7D321D"/>
+      <polyline points="32,160 128,212 224,160" fill="none" stroke="#E89A80" stroke-opacity="0.45" stroke-width="1.2" stroke-linejoin="round"/>
+    </g>
+
+    <g id="plate-middle">
+      <polygon points="128,67 224,119 128,171 32,119" fill="#D1AF82"/>
+      <polygon points="128,67 206,109 128,151 50,109" fill="#3B2B18" fill-opacity="0.22"/>
+      <polygon points="32,119 128,171 128,189 32,137" fill="#B69264"/>
+      <polygon points="128,171 224,119 224,137 128,189" fill="#96744B"/>
+      <polyline points="32,119 128,171 224,119" fill="none" stroke="#F4DFC0" stroke-opacity="0.55" stroke-width="1.2" stroke-linejoin="round"/>
+    </g>
+
+    <g id="plate-top">
+      <polygon points="128,26 224,78 128,130 32,78" fill="#6A7E90"/>
+      <polygon points="32,78 128,130 128,148 32,96" fill="#536677"/>
+      <polygon points="128,130 224,78 224,96 128,148" fill="#3F4F5E"/>
+      <polyline points="32,78 128,130 224,78" fill="none" stroke="#A6BACB" stroke-opacity="0.5" stroke-width="1.2" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- Wordmark -->
+  <text
+    x="194"
+    y="116"
+    fill="#F4F1EA"
+    font-family="'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+    font-size="66"
+    font-weight="600"
+    letter-spacing="-1.5"
+  >incus-compose</text>
+</svg>

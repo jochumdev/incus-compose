@@ -12,8 +12,8 @@ exclude_docs: |
 
 theme:
   name: material
-  logo: assets/containers.png
-  favicon: assets/containers.png
+  logo: branding/incus-compose-icon.svg
+  favicon: branding/incus-compose-icon.svg
   palette:
     - scheme: default
       toggle:
