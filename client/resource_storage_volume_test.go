@@ -109,6 +109,21 @@ func TestStorageVolumeExternal_IncusName(t *testing.T) {
 	}
 }
 
+func TestStorageVolumeLegacyName(t *testing.T) {
+	t.Parallel()
+	c := NewOfflineClient(t.Context(), "volume-test")
+
+	r, err := c.Resource(KindStorageVolume, "bind-seed-data", &StorageVolumeConfig{
+		LegacyName: "bind-/home/user/project/data",
+	})
+	require.NoError(t, err)
+
+	vol, ok := r.(*StorageVolume)
+	require.True(t, ok)
+	assert.Equal(t, "vol-bind-seed-data", vol.IncusName())
+	assert.Equal(t, "vol-bind-home-user-project-data", vol.legacyIncusName)
+}
+
 func TestStorageVolumeConfig_DefaultPool(t *testing.T) {
 	t.Parallel()
 	c := NewOfflineClient(t.Context(), "volume-test")

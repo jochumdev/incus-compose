@@ -61,6 +61,12 @@ type StorageVolumeConfig struct {
 	// name.
 	OverrideName string
 
+	// LegacyName is a previous Incus volume name for this resource. When set,
+	// Ensure() tries it before creating a new volume, so volumes created by an
+	// older naming scheme keep working after an upgrade. Empty means no legacy
+	// name to try.
+	LegacyName string
+
 	// Extensions contains additional volume configuration options.
 	Extensions map[string]string
 }
@@ -75,9 +81,10 @@ func (c *StorageVolumeConfig) GetConfig() any {
 type StorageVolume struct {
 	*BaseResource
 
-	client    *Client
-	incusName string
-	Config    StorageVolumeConfig
+	client          *Client
+	incusName       string
+	legacyIncusName string
+	Config          StorageVolumeConfig
 
 	// mu serializes the actions; every image in a batch shares the lock volume.
 	// Nothing the actions call may take it again - it is not reentrant.
@@ -145,6 +152,9 @@ func newStorageVolume(c *Client, name string, configGetter Config) (*StorageVolu
 	}
 
 	vol.incusName = StorageVolumeIncusName(name, config.External, config.OverrideName)
+	if config.LegacyName != "" {
+		vol.legacyIncusName = StorageVolumeIncusName(config.LegacyName, config.External, "")
+	}
 
 	// Every accessor dereferences this, so it must never be nil.
 	vol.state.Store(&StorageVolumeState{})
@@ -200,6 +210,16 @@ func (r *StorageVolume) Ensure(ctx context.Context, opts ...Option) error {
 	}
 
 	err = r.get(ctx, r.Config.Target)
+	if err != nil && errors.Is(err, ErrNotFound) && r.legacyIncusName != "" && r.legacyIncusName != r.incusName {
+		// Try the legacy name before giving up; a volume created by an older
+		// naming scheme keeps working under its old name.
+		savedName := r.incusName
+		r.incusName = r.legacyIncusName
+		err = r.get(ctx, r.Config.Target)
+		if err != nil {
+			r.incusName = savedName
+		}
+	}
 	if err != nil {
 		// External volumes must exist - don't create them.
 		if options.Create && !r.Config.External && errors.Is(err, ErrNotFound) {

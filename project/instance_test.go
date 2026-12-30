@@ -3176,6 +3176,67 @@ func TestInstanceVolumeDevices(t *testing.T) {
 		require.Len(t, resources, 1)
 	})
 
+	t.Run("bind seed directory uses path relative to working dir", func(t *testing.T) {
+		t.Parallel()
+		workDir := t.TempDir()
+		seedDir := filepath.Join(workDir, "data", "subdir")
+		require.NoError(t, os.MkdirAll(seedDir, 0o755))
+
+		service := types.ServiceConfig{Name: "web", ContainerSpec: types.ContainerSpec{
+			Volumes: []types.ServiceVolumeConfig{
+				{
+					Type: "bind", Source: seedDir, Target: "/mnt",
+					Extensions: types.Extensions{"x-incus-compose": map[string]any{"seed": true}},
+				},
+			},
+		}}
+
+		proj := &types.Project{WorkingDir: workDir}
+		devices, _, resources, err := instanceVolumeDevices(c, proj, service, nil, "", "")
+		require.NoError(t, err)
+		require.Len(t, devices, 1)
+		require.Len(t, resources, 1)
+
+		// Device name uses the relative path
+		assert.Equal(t, "vol-seed-data-subdir", devices[0].Name)
+
+		// Volume config has the legacy name set for migration
+		volConfig := devices[0].Config.Disk.StorageVolumeConfig
+		require.NotNil(t, volConfig)
+		assert.Equal(t, "bind-"+seedDir, volConfig.LegacyName)
+		assert.Empty(t, volConfig.OverrideName)
+	})
+
+	t.Run("bind seed directory with x-incus-compose.name override", func(t *testing.T) {
+		t.Parallel()
+		workDir := t.TempDir()
+		seedDir := filepath.Join(workDir, "data")
+		require.NoError(t, os.MkdirAll(seedDir, 0o755))
+
+		service := types.ServiceConfig{Name: "web", ContainerSpec: types.ContainerSpec{
+			Volumes: []types.ServiceVolumeConfig{
+				{
+					Type: "bind", Source: seedDir, Target: "/mnt",
+					Extensions: types.Extensions{"x-incus-compose": map[string]any{"seed": true, "name": "my-custom-name"}},
+				},
+			},
+		}}
+
+		proj := &types.Project{WorkingDir: workDir}
+		devices, _, _, err := instanceVolumeDevices(c, proj, service, nil, "", "")
+		require.NoError(t, err)
+		require.Len(t, devices, 1)
+
+		// Device name uses the custom name
+		assert.Equal(t, "vol-seed-my-custom-name", devices[0].Name)
+
+		// Volume config has the override name set
+		volConfig := devices[0].Config.Disk.StorageVolumeConfig
+		require.NotNil(t, volConfig)
+		assert.Equal(t, "my-custom-name", volConfig.OverrideName)
+		assert.Equal(t, "bind-"+seedDir, volConfig.LegacyName)
+	})
+
 	t.Run("bind mount with security.shifted=false", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
