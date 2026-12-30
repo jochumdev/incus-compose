@@ -46,6 +46,9 @@ form.
 
 ### Fixed
 
+- An invalid `--scale` such as `web`, `web=x` or `web=-1` is an error, as in
+  docker compose, instead of being ignored; so is a service the project does not
+  have on `up`. (by @jochumdev)
 - Replacing `ic-dns` keeps user-set `oci.*` config such as
   `oci.dns.nameservers`; previously the `oci.` prefix was dropped along with
   `volatile.` and `image.`, so a static nameserver set for cluster hostname

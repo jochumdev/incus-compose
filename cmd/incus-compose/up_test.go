@@ -94,23 +94,74 @@ func TestParseScale(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
-		values []string
-		want   map[string]int
+		name    string
+		values  []string
+		want    map[string]int
+		wantErr string
 	}{
 		{name: "empty", values: nil, want: map[string]int{}},
 		{name: "single", values: []string{"web=3"}, want: map[string]int{"web": 3}},
+		{name: "zero", values: []string{"web=0"}, want: map[string]int{"web": 0}},
 		{name: "multiple", values: []string{"web=3", "api=2"}, want: map[string]int{"web": 3, "api": 2}},
-		{name: "invalid ignored", values: []string{"web", "api=bad", "db=1"}, want: map[string]int{"db": 1}},
 		{name: "last wins", values: []string{"web=2", "web=4"}, want: map[string]int{"web": 4}},
+		{name: "a bare service", values: []string{"web"}, wantErr: `"web": must be SERVICE=NUM`},
+		{name: "no service", values: []string{"=2"}, wantErr: `"=2": must be SERVICE=NUM`},
+		{name: "no count", values: []string{"web="}, wantErr: `"web=": the replica count`},
+		{name: "not a number", values: []string{"web=two"}, wantErr: `"web=two": the replica count`},
+		{name: "a negative count", values: []string{"web=-1"}, wantErr: `"web=-1": the replica count`},
+		{name: "a bad one after a good one", values: []string{"db=1", "web=x"}, wantErr: `"web=x": the replica count`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, parseScale(tt.values))
+
+			got, err := parseScale(tt.values)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestCommandsRejectBadScale runs without a client in the context, so an error
+// about the scale also proves it came before anything reached for the server.
+func TestCommandsRejectBadScale(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		cmd  *cli.Command
+		args []string
+		want string
+	}{
+		{name: "up", cmd: newUpCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "down", cmd: newDownCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "start", cmd: newStartCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "stop", cmd: newStopCommand("stop", ""), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "restart", cmd: newRestartCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := tt.cmd.Run(t.Context(), append([]string{tt.name}, tt.args...))
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+func TestEmptyScaleVariableIsNoScale(t *testing.T) {
+	t.Setenv("INCUS_COMPOSE_SCALE", "")
+
+	err := newUpCommand().Run(t.Context(), []string{"up"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "invalid scale")
 }
 
 // TestImageChanged covers what up feeds the recreate teardown: an

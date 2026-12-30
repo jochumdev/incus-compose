@@ -165,6 +165,11 @@ func newStopCommand(name, usage string) *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			scale, err := parseScale(cmd.StringSlice("scale"))
+			if err != nil {
+				return err
+			}
+
 			p, c, err := loadProject(ctx, cmd)
 			if err != nil {
 				return err
@@ -187,7 +192,7 @@ func newStopCommand(name, usage string) *cli.Command {
 				Services: cmd.Args().Slice(),
 				NoDeps:   !cmd.Bool("with-deps"),
 				Force:    kill,
-				Scale:    parseScale(cmd.StringSlice("scale")),
+				Scale:    scale,
 				Workers:  cmd.Root().Int("workers"),
 				Debug:    cmd.Root().Bool("debug"),
 				Writer:   cmd.Root().ErrWriter,

@@ -34,6 +34,11 @@ func newRestartCommand() *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			scale, err := parseScale(cmd.StringSlice("scale"))
+			if err != nil {
+				return err
+			}
+
 			p, c, err := loadProject(ctx, cmd)
 			if err != nil {
 				return err
@@ -69,7 +74,7 @@ func newRestartCommand() *cli.Command {
 				Debug:    debug,
 				Writer:   writer,
 				Reverse:  true,
-				Scale:    parseScale(cmd.StringSlice("scale")),
+				Scale:    scale,
 				Progress: progress,
 			})
 
@@ -80,7 +85,7 @@ func newRestartCommand() *cli.Command {
 				Workers:  workers,
 				Debug:    debug,
 				Writer:   writer,
-				Scale:    parseScale(cmd.StringSlice("scale")),
+				Scale:    scale,
 				Progress: progress,
 			})
 
