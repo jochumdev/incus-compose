@@ -13,7 +13,9 @@ Returns a new SFTP connection to the volume (`ErrNotEnsured` if the volume
 hasn't been ensured yet). The caller closes it.
 
 It is also how `StorageVolumeConfig.HostPath` seeds a volume on `Start()`: the
-directory is walked and written file by file over one connection.
+source is walked once up front for the total size, then copied file by file over
+one connection, reporting progress like an image upload - percent and bytes of
+the total, throttled - on the volume's start line.
 
 **No `ReadFile`/`WriteFile` wrapper.** The full `github.com/pkg/sftp` client is
 exposed - `OpenFile`, `Stat`, `Rename`, `ReadDir`, `PosixRename` - rather than a

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	incusApi "github.com/lxc/incus/v7/shared/api"
+	"github.com/lxc/incus/v7/shared/units"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -808,6 +809,53 @@ func TestStorageVolumeHostPathReseed(t *testing.T) {
 	vol.Config.HostPath = filepath.Join(dir, "does-not-exist")
 	err = RunAction(ctx, volRes, ActionStart)
 	require.ErrorIs(t, err, ErrCreate)
+}
+
+func TestStorageVolumeHostPathSeedProgress(t *testing.T) {
+	t.Parallel()
+	skipLocal(t)
+
+	ctx := t.Context()
+	c := newRandomTestClient(t, "volume-seed-progress-")
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("v1"), 0o644))
+
+	volRes, err := c.Resource(KindStorageVolume, "seed-dir", &StorageVolumeConfig{HostPath: dir})
+	require.NoError(t, err)
+
+	vol, ok := volRes.(*StorageVolume)
+	require.True(t, ok)
+
+	// Operation watches call the handler from their own goroutines, so guard
+	// it and keep only this volume's start events.
+	var mu sync.Mutex
+	var events []Progress
+
+	c.Global().SetProgressHandler(func(action Action, r Resource, _ Options, p Progress) {
+		if action != ActionStart || r != vol {
+			return
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		events = append(events, p)
+	})
+	defer c.Global().SetProgressHandler(nil)
+
+	require.NoError(t, RunAction(ctx, volRes, ActionEnsure, OptionCreate()))
+	require.NoError(t, RunAction(ctx, volRes, ActionStart))
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	// One file is one add, and the first add emits immediately: the whole
+	// total is copied, so the percentage is 100.
+	require.Len(t, events, 1)
+	assert.Equal(t, 100, events[0].Percent)
+	assert.Contains(t, events[0].Text, "Seeding: 100%")
+	assert.Contains(t, events[0].Text, units.GetByteSizeString(2, 2))
 }
 
 func TestStorageVolumeIncusName(t *testing.T) {

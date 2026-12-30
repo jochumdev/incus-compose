@@ -16,6 +16,7 @@ import (
 	"time"
 
 	incusApi "github.com/lxc/incus/v7/shared/api"
+	"github.com/lxc/incus/v7/shared/units"
 	"github.com/lxc/incus/v7/shared/util"
 
 	"github.com/lxc/incus-compose/iclient"
@@ -528,6 +529,35 @@ func (r *StorageVolume) pushContent(ctx context.Context) error {
 	}
 	defer r.client.WarnError(root.Close, "Failure during close")
 
+	// The total is walked up front so the copy can report a percentage. Stat
+	// follows symlinks like the copy's Open does, so both measure the same bytes.
+	var total int64
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+
+		info, err := root.Stat(rel)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+
+		total += info.Size()
+
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	progress := &seedProgress{volume: r, total: total}
+
 	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -559,8 +589,57 @@ func (r *StorageVolume) pushContent(ctx context.Context) error {
 		args.Type = "file"
 		args.Content = f
 
-		return sftpCreateFile(r.client, sftpConn, rel, args, true)
+		err = sftpCreateFile(r.client, sftpConn, rel, args, true)
+		if err != nil {
+			return err
+		}
+
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+
+		progress.add(info.Size())
+
+		return nil
 	})
+}
+
+// seedProgress reports the seed copy's bytes against the total walked up
+// front, so the renderer can draw a percentage.
+type seedProgress struct {
+	volume *StorageVolume
+	total  int64
+	bytes  int64
+	last   time.Time
+}
+
+// add records one copied file and reports it, at most a few times a second.
+func (p *seedProgress) add(size int64) {
+	p.bytes += size
+
+	if time.Since(p.last) < 200*time.Millisecond {
+		return
+	}
+
+	p.last = time.Now()
+
+	p.volume.client.globalClient.emitProgress(ActionStart, p.volume, Options{},
+		seedEvent(p.bytes, p.total))
+}
+
+// seedEvent builds the progress event for a seed that has copied bytes of
+// total, in the shape uploadEvent uses for image uploads. A total of 0 means
+// the size is unknown and only the bytes are reported.
+func seedEvent(bytes, total int64) Progress {
+	if total <= 0 {
+		return Progress{Percent: -1, Text: fmt.Sprintf("Seeding: %s", units.GetByteSizeString(bytes, 2))}
+	}
+
+	percent := int(bytes * 100 / total)
+
+	return Progress{Percent: percent, Text: fmt.Sprintf("Seeding: %d%% (%s of %s)", percent,
+		units.GetByteSizeString(bytes, 2), units.GetByteSizeString(total, 2))}
 }
 
 // Delete removes the storage volume from Incus.
