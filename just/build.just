@@ -1,5 +1,8 @@
 # Building and running incus-compose and its ic-healthd sidecar.
 
+build-bin:
+    go install -C ./cmd/incus-compose -ldflags="-X github.com/lxc/incus-compose/cmd/incus-compose/version.Version=v${VERSION#v}"
+
 # Build a dev binary
 build: _build-deps
     #!/usr/bin/env bash
