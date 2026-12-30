@@ -1,0 +1,35 @@
+name: Main status
+
+# Feeds the README badge. main only takes up-to-date PRs with green E2E tests,
+# so the PR's result stands for main and the suite does not run twice.
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  main-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check the E2E result of the merged PR
+        run: |
+          head=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/pulls" \
+            --jq 'map(select(.merged_at and .base.ref == "main"))[0].head.sha // empty')
+          if [ -z "$head" ]; then
+            echo "No merged PR for $GITHUB_SHA"
+            exit 1
+          fi
+
+          result=$(gh run list --workflow test-e2e.yml --event pull_request \
+            --commit "$head" --limit 1 --json conclusion --jq '.[0].conclusion')
+          echo "E2E for $head: ${result:-none}"
+          test "$result" = success
