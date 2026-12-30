@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -1369,6 +1370,29 @@ func TestServiceExtraDevices(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, devices)
 	})
+
+	t.Run("devices come in name order", func(t *testing.T) {
+		t.Parallel()
+		names := []string{"eth0", "eth1", "eth2", "eth3", "eth4", "eth5", "eth6", "eth7"}
+		raw := map[string]any{}
+		for _, name := range names {
+			raw[name] = map[string]any{"type": "nic", "nictype": "bridged"}
+		}
+
+		service := types.ServiceConfig{Name: "web", Extensions: types.Extensions{
+			"x-incus-compose": map[string]any{"devices": raw},
+		}}
+
+		devices, err := serviceExtraDevices(service)
+		require.NoError(t, err)
+
+		got := make([]string, 0, len(devices))
+		for _, device := range devices {
+			got = append(got, device.Name)
+		}
+
+		assert.Equal(t, names, got)
+	})
 }
 
 func TestServiceExtraProfiles(t *testing.T) {
@@ -2526,14 +2550,22 @@ func TestInstanceProxyDevices(t *testing.T) {
 			},
 		}}
 
-		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 		require.NoError(t, err)
-		require.Len(t, devices, 1)
+		require.Len(t, devices, 2)
 		assert.Equal(t, "proxy-tcp-8080", devices[0].Name)
 		proxy := devices[0].Config.Proxy
 		assert.Equal(t, "0.0.0.0", proxy.ListenAddr)
 		assert.Equal(t, uint32(8080), proxy.ListenPort)
 		assert.Equal(t, "0.0.0.0", proxy.ConnectAddr)
+		assert.Equal(t, uint32(80), proxy.ConnectPort)
+		assert.True(t, proxy.Nat)
+
+		assert.Equal(t, "proxy-tcp-8080-v6", devices[1].Name)
+		proxy = devices[1].Config.Proxy
+		assert.Equal(t, "::", proxy.ListenAddr)
+		assert.Equal(t, uint32(8080), proxy.ListenPort)
+		assert.Equal(t, "::", proxy.ConnectAddr)
 		assert.Equal(t, uint32(80), proxy.ConnectPort)
 		assert.True(t, proxy.Nat)
 	})
@@ -2565,9 +2597,9 @@ func TestInstanceProxyDevices(t *testing.T) {
 			},
 		}
 
-		devices, err := instanceProxyDevices(c, devices, service)
+		devices, err := instanceProxyDevices(c, devices, nil, service)
 		require.NoError(t, err)
-		require.Len(t, devices, 2)
+		require.Len(t, devices, 3)
 		assert.Equal(t, "proxy-tcp-8080", devices[1].Name)
 		proxy := devices[1].Config.Proxy
 		assert.Equal(t, "0.0.0.0", proxy.ListenAddr)
@@ -2575,6 +2607,197 @@ func TestInstanceProxyDevices(t *testing.T) {
 		assert.Equal(t, "10.0.0.100", proxy.ConnectAddr)
 		assert.Equal(t, uint32(80), proxy.ConnectPort)
 		assert.True(t, proxy.Nat)
+
+		assert.Equal(t, "proxy-tcp-8080-v6", devices[2].Name)
+		assert.Equal(t, "::", devices[2].Config.Proxy.ConnectAddr)
+	})
+
+	natPort := func(hostIP string, published string, target uint32) types.ServicePortConfig {
+		return types.ServicePortConfig{
+			HostIP:     hostIP,
+			Published:  published,
+			Target:     target,
+			Protocol:   "tcp",
+			Extensions: types.Extensions{"x-incus-compose": struct{ Nat bool }{Nat: true}},
+		}
+	}
+
+	nic := func(name string, extensions map[string]string) client.InstanceDevice {
+		return client.InstanceDevice{
+			Name: name,
+			Config: client.InstanceDeviceConfig{
+				DeviceType: client.InstanceDeviceTypeNic,
+				Extensions: extensions,
+			},
+		}
+	}
+
+	proxiesWithRaw := func(t *testing.T, nics []client.InstanceDevice, raw []client.InstanceDevice, ports ...types.ServicePortConfig) []client.InstanceDevice {
+		t.Helper()
+
+		service := types.ServiceConfig{Name: "web", WorkloadSpec: types.WorkloadSpec{Ports: ports}}
+		devices, err := instanceProxyDevices(c, nics, raw, service)
+		require.NoError(t, err)
+
+		return devices[len(nics):]
+	}
+
+	proxies := func(t *testing.T, nics []client.InstanceDevice, ports ...types.ServicePortConfig) []client.InstanceDevice {
+		t.Helper()
+
+		return proxiesWithRaw(t, nics, nil, ports...)
+	}
+
+	// Planned only: a resource creates nothing in Incus until it is ensured.
+	networkNIC := func(t *testing.T, name string, netType string, extensions map[string]string) client.InstanceDevice {
+		t.Helper()
+
+		network, err := c.Resource(client.KindNetwork, "proxy-nic-"+netType, &client.NetworkConfig{Type: netType})
+		require.NoError(t, err)
+
+		device := nic(name, extensions)
+		device.Config.Network = network
+
+		return device
+	}
+
+	t.Run("nat with an IPv4 host IP listens on it alone", func(t *testing.T) {
+		t.Parallel()
+		devices := proxies(t, nil, natPort("0.0.0.0", "8080", 80))
+		require.Len(t, devices, 1)
+		assert.Equal(t, "0.0.0.0", devices[0].Config.Proxy.ListenAddr)
+		assert.Equal(t, "0.0.0.0", devices[0].Config.Proxy.ConnectAddr)
+	})
+
+	t.Run("nat with an IPv6 host IP connects to the IPv6 wildcard", func(t *testing.T) {
+		t.Parallel()
+		devices := proxies(t, nil, natPort("::", "8080", 80))
+		require.Len(t, devices, 1)
+		assert.Equal(t, "proxy-tcp-8080", devices[0].Name)
+		assert.Equal(t, "::", devices[0].Config.Proxy.ListenAddr)
+		assert.Equal(t, "::", devices[0].Config.Proxy.ConnectAddr)
+	})
+
+	t.Run("nat with static addresses connects to each family's own", func(t *testing.T) {
+		t.Parallel()
+		testlib.SkipNoExtension(t, shared.Incus73Extension, "nat with a static ip needs at least incus 7.3 or 7.0.2 LTS")
+
+		nics := []client.InstanceDevice{
+			nic("eth0", map[string]string{"ipv4.address": "none", "ipv6.address": "none"}),
+			nic("eth1", map[string]string{"ipv4.address": "10.0.0.100/24", "ipv6.address": "fd42::100/64"}),
+		}
+
+		devices := proxies(t, nics, natPort("", "8080", 80), natPort("fd42::1", "8081", 80))
+		require.Len(t, devices, 3)
+		assert.Equal(t, "10.0.0.100", devices[0].Config.Proxy.ConnectAddr)
+		assert.Equal(t, "fd42::100", devices[1].Config.Proxy.ConnectAddr)
+		assert.Equal(t, "fd42::1", devices[2].Config.Proxy.ListenAddr)
+		assert.Equal(t, "fd42::100", devices[2].Config.Proxy.ConnectAddr)
+	})
+
+	t.Run("nat stays on IPv4 when every NIC has no IPv6 address", func(t *testing.T) {
+		t.Parallel()
+		nics := []client.InstanceDevice{
+			nic("eth0", map[string]string{"ipv6.address": "none"}),
+			nic("eth1", map[string]string{"ipv6.address": "none"}),
+		}
+
+		devices := proxies(t, nics, natPort("", "8080", 80))
+		require.Len(t, devices, 1)
+		assert.Equal(t, "0.0.0.0", devices[0].Config.Proxy.ListenAddr)
+	})
+
+	t.Run("a macvlan NIC does not carry IPv6 nat", func(t *testing.T) {
+		t.Parallel()
+		nics := []client.InstanceDevice{
+			networkNIC(t, "eth0", "bridge", map[string]string{"ipv6.address": "none"}),
+			networkNIC(t, "eth1", "macvlan", nil),
+		}
+
+		devices := proxies(t, nics, natPort("", "8080", 80))
+		require.Len(t, devices, 1)
+		assert.Equal(t, "0.0.0.0", devices[0].Config.Proxy.ListenAddr)
+	})
+
+	t.Run("a macvlan NIC's static IPv6 address is not connected to", func(t *testing.T) {
+		t.Parallel()
+		nics := []client.InstanceDevice{
+			networkNIC(t, "eth0", "bridge", nil),
+			networkNIC(t, "eth1", "macvlan", map[string]string{"ipv6.address": "fd42::100/64"}),
+		}
+
+		devices := proxies(t, nics, natPort("", "8080", 80))
+		require.Len(t, devices, 2)
+		assert.Equal(t, "::", devices[1].Config.Proxy.ConnectAddr)
+	})
+
+	t.Run("a raw NIC counts by its nictype", func(t *testing.T) {
+		t.Parallel()
+		for nictype, want := range map[string]int{"macvlan": 1, "bridged": 2} {
+			nics := []client.InstanceDevice{
+				networkNIC(t, "eth0", "bridge", map[string]string{"ipv6.address": "none"}),
+			}
+			raw := []client.InstanceDevice{nic("lan", map[string]string{"nictype": nictype})}
+
+			devices := proxiesWithRaw(t, nics, raw, natPort("", "8080", 80))
+			assert.Len(t, devices, want, nictype)
+		}
+	})
+
+	t.Run("a raw NIC replaces the generated one of its name", func(t *testing.T) {
+		t.Parallel()
+		nics := []client.InstanceDevice{networkNIC(t, "eth0", "bridge", nil)}
+		raw := []client.InstanceDevice{nic("eth0", map[string]string{"nictype": "bridged", "ipv6.address": "none"})}
+
+		devices := proxiesWithRaw(t, nics, raw, natPort("", "8080", 80))
+		require.Len(t, devices, 1)
+		assert.Equal(t, "0.0.0.0", devices[0].Config.Proxy.ListenAddr)
+	})
+
+	for published, name := range map[string]string{
+		"8080":      "proxy-tcp-8080",
+		"":          "proxy-tcp-auto-80",
+		"8000-8010": "proxy-tcp-auto-80",
+	} {
+		t.Run("a raw device replacing the IPv4 one leaves out its IPv6 pair, host port "+strconv.Quote(published), func(t *testing.T) {
+			t.Parallel()
+			raw := []client.InstanceDevice{{Name: name, Config: client.InstanceDeviceConfig{DeviceType: "none"}}}
+
+			devices := proxiesWithRaw(t, nil, raw, natPort("", published, 80))
+			require.Len(t, devices, 1)
+			assert.Equal(t, name, devices[0].Name)
+		})
+	}
+
+	t.Run("a routed NIC needs a static IPv6 address", func(t *testing.T) {
+		t.Parallel()
+		raw := []client.InstanceDevice{nic("eth0", map[string]string{"nictype": "routed"})}
+
+		devices := proxiesWithRaw(t, nil, raw, natPort("", "8080", 80))
+		assert.Len(t, devices, 1)
+	})
+
+	t.Run("a routed NIC with a static IPv6 address carries IPv6 nat", func(t *testing.T) {
+		t.Parallel()
+		testlib.SkipNoExtension(t, shared.Incus73Extension, "nat with a static ip needs at least incus 7.3 or 7.0.2 LTS")
+
+		raw := []client.InstanceDevice{nic("eth0", map[string]string{"nictype": "routed", "ipv6.address": "fd42::100"})}
+
+		devices := proxiesWithRaw(t, nil, raw, natPort("", "8080", 80))
+		require.Len(t, devices, 2)
+		assert.Equal(t, "fd42::100", devices[1].Config.Proxy.ConnectAddr)
+	})
+
+	t.Run("nat after a port without it keeps its own connect address", func(t *testing.T) {
+		t.Parallel()
+		devices := proxies(t, nil,
+			types.ServicePortConfig{Published: "8079", Target: 79, Protocol: "tcp"},
+			natPort("", "8080", 80),
+		)
+		require.Len(t, devices, 3)
+		assert.Equal(t, "127.0.0.1", devices[0].Config.Proxy.ConnectAddr)
+		assert.Equal(t, "0.0.0.0", devices[1].Config.Proxy.ConnectAddr)
+		assert.Equal(t, "::", devices[2].Config.Proxy.ConnectAddr)
 	})
 
 	t.Run("published port without nat", func(t *testing.T) {
@@ -2585,7 +2808,7 @@ func TestInstanceProxyDevices(t *testing.T) {
 			},
 		}}
 
-		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 		require.NoError(t, err)
 		require.Len(t, devices, 1)
 		assert.Equal(t, "proxy-tcp-8080", devices[0].Name)
@@ -2605,7 +2828,7 @@ func TestInstanceProxyDevices(t *testing.T) {
 					{Published: published, Target: 80},
 				},
 			}}
-			_, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+			_, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 			require.Error(t, err, published)
 		}
 	})
@@ -2621,7 +2844,7 @@ func TestInstanceProxyDevices(t *testing.T) {
 			},
 		}}
 
-		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 		require.NoError(t, err)
 		require.Len(t, devices, 4)
 		assert.Equal(t, "proxy-tcp-auto-80", devices[0].Name)
@@ -2650,7 +2873,7 @@ func TestInstanceProxyDevices(t *testing.T) {
 			},
 		}}
 
-		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 		require.NoError(t, err)
 		require.Len(t, devices, 2)
 		assert.Equal(t, "proxy-tcp-auto-80", devices[0].Name)
@@ -2665,7 +2888,7 @@ func TestInstanceProxyDevices(t *testing.T) {
 			},
 		}}
 
-		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 		require.NoError(t, err)
 		require.Len(t, devices, 1)
 		assert.Equal(t, "proxy-tcp-auto-80", devices[0].Name)
@@ -2681,7 +2904,7 @@ func TestInstanceProxyDevices(t *testing.T) {
 					{Published: published, Target: 80},
 				},
 			}}
-			_, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+			_, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 			require.ErrorContains(t, err, published)
 		}
 	})
@@ -2689,7 +2912,7 @@ func TestInstanceProxyDevices(t *testing.T) {
 	t.Run("no ports", func(t *testing.T) {
 		t.Parallel()
 		service := types.ServiceConfig{Name: "web"}
-		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, service)
+		devices, err := instanceProxyDevices(c, []client.InstanceDevice{}, nil, service)
 		require.NoError(t, err)
 		assert.Empty(t, devices)
 	})

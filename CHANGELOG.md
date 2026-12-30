@@ -13,8 +13,18 @@ form.
 
 ## [Unreleased]
 
+### Changed
+
+- Published ports with `nat: true` and no host IP now listen on IPv6 as well as
+  IPv4, as in Docker. Existing instances change when they are recreated; set
+  `host_ip: 0.0.0.0` to stay on IPv4 only. (by @tallica)
+
 ### Fixed
 
+- Proxy devices under `x-incus-compose.devices` work again: since v1.5.0 `up`
+  failed on them with `bad host port range 0-0`. (by @tallica)
+- `nat: true` works with an IPv6 `host_ip`, and on a port listed after one
+  without it; both failed when creating the instance. (by @tallica)
 - `run` one-offs now carry the ic-dns resolver config (`oci.dns.nameservers`,
   `oci.dns.search`), so compose service names resolve in them as they do in
   `up`-created instances. Previously a one-off fell back to the network's

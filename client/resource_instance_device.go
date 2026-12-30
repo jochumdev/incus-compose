@@ -30,6 +30,10 @@ type InstanceDeviceProxyConfig struct {
 	// ListenRange is the range of host ports to claim from when ListenPort is 0.
 	ListenRange [2]uint32
 
+	// PortFrom names an earlier proxy device whose claimed port this one
+	// listens on too.
+	PortFrom string
+
 	// ConnectType is the protocol type for the connect side (e.g., "tcp").
 	ConnectType string
 
@@ -203,6 +207,11 @@ func proxyEndpoint(addr string, port uint32) string {
 
 func (d *InstanceDevice) toProxyDevice() (map[string]string, error) {
 	cfg := d.Config.Proxy
+
+	// A raw device from x-incus-compose.devices has no typed config.
+	if cfg == (InstanceDeviceProxyConfig{}) && d.Config.Extensions != nil {
+		return maps.Clone(d.Config.Extensions), nil
+	}
 
 	if cfg.ListenPort == 0 {
 		return nil, fmt.Errorf("proxy device %q has no host port claimed", d.Name)

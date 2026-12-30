@@ -987,11 +987,24 @@ func TestClashedProxyDevice(t *testing.T) {
 		"eth0":                {"type": "nic", "network": "default"},
 	}
 
+	auto80 := map[string]map[string]string{
+		"proxy-tcp-auto-80": {"type": "proxy", "listen": "tcp:0.0.0.0:40000", "connect": "tcp:127.0.0.1:80"},
+	}
+	generated := InstanceDevice{Name: "proxy-tcp-auto-80", Config: InstanceDeviceConfig{
+		DeviceType: InstanceDeviceTypeProxy,
+		Proxy:      InstanceDeviceProxyConfig{ListenType: "tcp", ListenRange: EphemeralPortRange, ConnectPort: 80},
+	}}
+	raw := InstanceDevice{Name: "proxy-tcp-auto-80", Config: InstanceDeviceConfig{
+		DeviceType: InstanceDeviceTypeProxy,
+		Extensions: auto80["proxy-tcp-auto-80"],
+	}}
+
 	tests := []struct {
-		name    string
-		err     string
-		devices map[string]map[string]string
-		want    string
+		name     string
+		err      string
+		devices  map[string]map[string]string
+		declared []InstanceDevice
+		want     string
 	}{
 		{name: "tcp", err: tcp, devices: devices, want: "proxy-tcp-auto-8888"},
 		{
@@ -1037,6 +1050,9 @@ func TestClashedProxyDevice(t *testing.T) {
 				"proxy-tcp-auto-80": {"type": "proxy", "listen": "tcp:0.0.0.0:4000", "connect": "tcp:127.0.0.1:80"},
 			},
 		},
+		{name: "generated", err: tcp, devices: auto80, declared: []InstanceDevice{generated}, want: "proxy-tcp-auto-80"},
+		{name: "raw", err: tcp, devices: auto80, declared: []InstanceDevice{raw}},
+		{name: "raw over generated", err: tcp, devices: auto80, declared: []InstanceDevice{generated, raw}},
 		{name: "unrelated error", err: "Failed to start device \"eth0\": no such network", devices: devices},
 	}
 
@@ -1044,7 +1060,7 @@ func TestClashedProxyDevice(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := clashedProxyDevice(errors.New(tt.err), tt.devices)
+			got, ok := clashedProxyDevice(errors.New(tt.err), tt.devices, tt.declared)
 			assert.Equal(t, tt.want != "", ok)
 			assert.Equal(t, tt.want, got)
 		})

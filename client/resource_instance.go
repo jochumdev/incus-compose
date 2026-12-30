@@ -910,7 +910,18 @@ func (r *Instance) create(ctx context.Context, opts ...Option) error {
 	// records it nowhere, and a NAT proxy cannot use it at all.
 	for i := range resolved {
 		proxy := &resolved[i].Config.Proxy
-		if resolved[i].Config.DeviceType != InstanceDeviceTypeProxy || proxy.ListenPort != 0 {
+		// An empty Proxy is a raw device from x-incus-compose.devices.
+		if resolved[i].Config.DeviceType != InstanceDeviceTypeProxy || proxy.ListenPort != 0 || *proxy == (InstanceDeviceProxyConfig{}) {
+			continue
+		}
+
+		if proxy.PortFrom != "" {
+			for _, other := range resolved {
+				if other.Name == proxy.PortFrom {
+					proxy.ListenPort = other.Config.Proxy.ListenPort
+				}
+			}
+
 			continue
 		}
 
@@ -1779,7 +1790,7 @@ func (r *Instance) start(ctx context.Context, options Options) error {
 			break
 		}
 
-		name, clashed := clashedProxyDevice(err, r.State().IncusInstance.Devices)
+		name, clashed := clashedProxyDevice(err, r.State().IncusInstance.Devices, r.Config.Devices)
 		if !clashed || swaps[name] >= maxPortSwaps {
 			return ErrOperation.WithText("starting an instance").Wrap(err)
 		}
@@ -1815,9 +1826,10 @@ var clashPattern = regexp.MustCompile(`listen (tcp|udp)\S* \S*:(\d+): bind: addr
 
 // clashedProxyDevice finds the claimed-port proxy device a start failed on.
 // Incus's message does not name the device, so it is matched by the protocol
-// and port of its listen address. A fixed port and a NAT proxy, which never
-// reports a clash, are not matched.
-func clashedProxyDevice(err error, devices map[string]map[string]string) (string, bool) {
+// and port of its listen address. A fixed port, a raw device from
+// x-incus-compose.devices and a NAT proxy, which never reports a clash, are not
+// matched.
+func clashedProxyDevice(err error, devices map[string]map[string]string, declared []InstanceDevice) (string, bool) {
 	m := clashPattern.FindStringSubmatch(err.Error())
 	if m == nil {
 		return "", false
@@ -1832,6 +1844,13 @@ func clashedProxyDevice(err error, devices map[string]map[string]string) (string
 		}
 
 		if device["bind"] != "" && device["bind"] != "host" {
+			continue
+		}
+
+		// A raw device overrides a generated one of its name.
+		if slices.ContainsFunc(declared, func(d InstanceDevice) bool {
+			return d.Name == name && d.Config.DeviceType == InstanceDeviceTypeProxy && d.Config.Proxy == InstanceDeviceProxyConfig{}
+		}) {
 			continue
 		}
 

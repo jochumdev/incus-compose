@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,7 +126,14 @@ func serviceToInstance(c *client.Client, p *types.Project, serviceName string, o
 		}
 	}
 
-	devices, err = instanceProxyDevices(c, devices, service)
+	// Read ahead of the proxy devices, which depend on the NICs among them, and
+	// appended last so they override the generated ones.
+	extraDevices, err := serviceExtraDevices(service)
+	if err != nil {
+		errs = errors.Join(errs, err)
+	}
+
+	devices, err = instanceProxyDevices(c, devices, extraDevices, service)
 	if err != nil {
 		errs = errors.Join(errs, err)
 	}
@@ -143,10 +151,6 @@ func serviceToInstance(c *client.Client, p *types.Project, serviceName string, o
 	devices = append(devices, volumes...)
 	resources = append(resources, volumeResources...)
 
-	extraDevices, err := serviceExtraDevices(service)
-	if err != nil {
-		errs = errors.Join(errs, err)
-	}
 	devices = append(devices, extraDevices...)
 
 	if oneOff != nil {
@@ -1086,21 +1090,84 @@ func ensureProjectNetwork(c *client.Client, p *types.Project, name, serviceName,
 }
 
 // instanceProxyDevices builds proxy devices for every published port.
-func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, service types.ServiceConfig) ([]client.InstanceDevice, error) {
+func instanceProxyDevices(c *client.Client, devices, extra []client.InstanceDevice, service types.ServiceConfig) ([]client.InstanceDevice, error) {
 	var errs error
 
-	var connectAddr string
+	var static4, static6 string
 	usedNames := make(map[string]struct{}, len(devices)+len(service.Ports))
 	for _, dev := range devices {
 		usedNames[dev.Name] = struct{}{}
 		if dev.Config.DeviceType != client.InstanceDeviceTypeNic {
 			continue
 		}
-		if dev.Config.Extensions != nil {
-			if addr, ok := dev.Config.Extensions["ipv4.address"]; ok && connectAddr == "" {
-				connectAddr, _, _ = strings.Cut(addr, "/")
-			}
+
+		addr, _, _ := strings.Cut(dev.Config.Extensions["ipv4.address"], "/")
+		if static4 == "" && addr != "none" {
+			static4 = addr
 		}
+	}
+
+	// A raw device replaces the generated one of its name.
+	effective := slices.DeleteFunc(slices.Clone(devices), func(dev client.InstanceDevice) bool {
+		return slices.ContainsFunc(extra, func(e client.InstanceDevice) bool { return e.Name == dev.Name })
+	})
+
+	var hasNIC, hasIPv6NIC bool
+	for _, dev := range append(effective, extra...) {
+		if dev.Config.DeviceType != client.InstanceDeviceTypeNic {
+			continue
+		}
+
+		hasNIC = true
+		if !nicCarriesIPv6NAT(dev) {
+			continue
+		}
+
+		hasIPv6NIC = true
+		addr, _, _ := strings.Cut(dev.Config.Extensions["ipv6.address"], "/")
+		if static6 == "" && addr != "none" {
+			static6 = addr
+		}
+	}
+
+	unique := func(base string) string {
+		name := base
+		for suffix := 1; ; suffix++ {
+			_, exists := usedNames[name]
+			if !exists {
+				usedNames[name] = struct{}{}
+				return name
+			}
+
+			name = fmt.Sprintf("%s-%d", base, suffix)
+		}
+	}
+
+	natSupported := func(connectAddr string, port types.ServicePortConfig) bool {
+		if connectAddr == "0.0.0.0" || connectAddr == "::" {
+			if c.Global().HasExtension(shared.Incus72Extension) {
+				return true
+			}
+
+			c.LogWarn("For nat you need at least incus 7.2 or 7.0.1 LTS",
+				"service", service.Name,
+				"port", port.Published,
+			)
+
+			return false
+		}
+
+		if c.Global().HasExtension(shared.Incus73Extension) {
+			return true
+		}
+
+		c.LogWarn(
+			"For nat with a static ip you need at least incus 7.2 or 7.0.1 LTS",
+			"service", service.Name,
+			"port", port.Published,
+		)
+
+		return false
 	}
 
 	for _, port := range service.Ports {
@@ -1115,26 +1182,23 @@ func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, ser
 			}
 		}
 
-		if nat && connectAddr == "" {
-			if !c.Global().HasExtension(shared.Incus72Extension) {
-				c.LogWarn("For nat you need at least incus 7.2 or 7.0.1 LTS",
-					"service", service.Name,
-					"port", port.Published,
-				)
+		listenIP := port.HostIP
+		if listenIP == "" {
+			listenIP = "0.0.0.0"
+		}
+
+		// NAT cannot mix IP versions between listen and connect.
+		connectAddr := "127.0.0.1"
+		if nat {
+			if strings.Contains(listenIP, ":") {
+				connectAddr = cmp.Or(static6, "::")
+			} else {
+				connectAddr = cmp.Or(static4, "0.0.0.0")
+			}
+
+			if !natSupported(connectAddr, port) {
 				continue
 			}
-			connectAddr = "0.0.0.0"
-		} else if nat {
-			if !c.Global().HasExtension(shared.Incus73Extension) {
-				c.LogWarn(
-					"For nat with a static ip you need at least incus 7.2 or 7.0.1 LTS",
-					"service", service.Name,
-					"port", port.Published,
-				)
-				continue
-			}
-		} else {
-			connectAddr = "127.0.0.1"
 		}
 
 		proto := port.Protocol
@@ -1176,21 +1240,7 @@ func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, ser
 			}
 		}
 
-		base := name
-		for suffix := 1; ; suffix++ {
-			_, exists := usedNames[name]
-			if !exists {
-				break
-			}
-
-			name = fmt.Sprintf("%s-%d", base, suffix)
-		}
-		usedNames[name] = struct{}{}
-
-		listenIP := port.HostIP
-		if listenIP == "" {
-			listenIP = "0.0.0.0"
-		}
+		name = unique(name)
 
 		devices = append(devices, client.InstanceDevice{
 			Name: name,
@@ -1208,9 +1258,69 @@ func instanceProxyDevices(c *client.Client, devices []client.InstanceDevice, ser
 				},
 			},
 		})
+
+		// A raw device that replaces the IPv4 device replaces the published port.
+		if slices.ContainsFunc(extra, func(e client.InstanceDevice) bool { return e.Name == name }) {
+			continue
+		}
+
+		connect6 := cmp.Or(static6, "::")
+		// Without a NIC of its own the instance takes one from a profile.
+		if !nat || port.HostIP != "" || (hasNIC && !hasIPv6NIC) || !natSupported(connect6, port) {
+			continue
+		}
+
+		device := devices[len(devices)-1]
+		device.Name = unique(name + "-v6")
+		device.Config.Proxy.ListenAddr = "::"
+		device.Config.Proxy.ConnectAddr = connect6
+		if lPort == 0 {
+			device.Config.Proxy.PortFrom = name
+		}
+
+		devices = append(devices, device)
 	}
 
 	return devices, errs
+}
+
+// nicCarriesIPv6NAT reports whether Incus can point an IPv6 NAT rule at the NIC.
+func nicCarriesIPv6NAT(dev client.InstanceDevice) bool {
+	nicType := dev.Config.Extensions["nictype"]
+	if nicType == "" {
+		// Unknown counts as bridged; a missing network fails later, in Ensure.
+		nicType = "bridged"
+
+		network, ok := dev.Config.Network.(*client.Network)
+		if ok {
+			// An external network's configured type is only the default. A
+			// failed lookup leaves it at that.
+			if network.Config.External {
+				_, _ = network.LookupExternal()
+			}
+
+			netType := network.Config.Type
+			incusNet := network.State().IncusNetwork
+			if incusNet != nil {
+				netType = incusNet.Type
+			}
+
+			if netType != "" && netType != "bridge" {
+				nicType = netType
+			}
+		}
+	}
+
+	addr, _, _ := strings.Cut(dev.Config.Extensions["ipv6.address"], "/")
+	switch nicType {
+	case "bridged":
+		return addr != "none"
+	case "routed":
+		// Incus detects dynamic addresses on bridged NICs only.
+		return net.ParseIP(addr) != nil
+	default:
+		return false
+	}
 }
 
 // instanceVolumeDevices builds disk, bind, and tmpfs devices for a service's
@@ -1918,8 +2028,9 @@ func serviceExtraDevices(service types.ServiceConfig) ([]client.InstanceDevice, 
 	}
 
 	devices := make([]client.InstanceDevice, 0, len(devicesRaw))
-	for name, cfg := range devicesRaw {
-		cfgMap, ok := cfg.(map[string]any)
+	// Sorted, so the NAT proxy picks the same static address on every run.
+	for _, name := range slices.Sorted(maps.Keys(devicesRaw)) {
+		cfgMap, ok := devicesRaw[name].(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("x-incus-compose.devices: device %q must be a map", name)
 		}
