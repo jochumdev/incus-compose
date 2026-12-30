@@ -80,7 +80,7 @@ type dnsParams struct {
 }
 
 // dnsDropPrefixes are config namespaces Incus or the image owns.
-var dnsDropPrefixes = []string{"volatile.", "image.", "oci."}
+var dnsDropPrefixes = []string{"volatile.", "image."}
 
 // dnsDropKeys are decided by the new image, registration or daemon.
 var dnsDropKeys = []string{

@@ -791,6 +791,7 @@ services:
 				NoMetrics:   true,
 				Scope:       shared.DNSScopeGlobal,
 				Zone:        "shop.example.org",
+				XIncus:      map[string]string{},
 			},
 		},
 		{
@@ -805,6 +806,7 @@ services:
 `,
 			expected: XICDNS{
 				Disabled: true,
+				XIncus:   map[string]string{},
 			},
 		},
 		{
@@ -819,8 +821,9 @@ services:
     image: docker.io/alpine:edge
 `,
 			expected: XICDNS{
-				Scope: shared.DNSScopeProject,
-				Zone:  "myproject.incus",
+				Scope:  shared.DNSScopeProject,
+				Zone:   "myproject.incus",
+				XIncus: map[string]string{},
 			},
 		},
 		{
@@ -835,8 +838,9 @@ services:
     image: docker.io/alpine:edge
 `,
 			expected: XICDNS{
-				Scope: "alpha,beta",
-				Zone:  "myproject.incus",
+				Scope:  "alpha,beta",
+				Zone:   "myproject.incus",
+				XIncus: map[string]string{},
 			},
 		},
 		{
@@ -850,7 +854,8 @@ services:
     image: docker.io/alpine:edge
 `,
 			expected: XICDNS{
-				Zone: "my.internal.lan",
+				Zone:   "my.internal.lan",
+				XIncus: map[string]string{},
 			},
 		},
 		{
@@ -870,6 +875,7 @@ services:
 				Zone:          "myproject.incus",
 				AllowTransfer: []string{"10.0.0.0/24", "192.168.1.53/32"},
 				Transfer:      true,
+				XIncus:        map[string]string{},
 			},
 		},
 		{
@@ -886,6 +892,7 @@ services:
 			expected: XICDNS{
 				Zone:     "myproject.incus",
 				Transfer: true,
+				XIncus:   map[string]string{},
 			},
 		},
 		{
@@ -904,6 +911,30 @@ services:
 			expected: XICDNS{
 				Zone:       "myproject.incus",
 				Forwarders: []string{"1.1.1.1", "8.8.8.8:53"},
+				XIncus:     map[string]string{},
+			},
+		},
+		{
+			name: "incus url and x-incus",
+			yaml: `
+name: myproject
+x-incus-compose:
+  dns:
+    incus: https://incus.example.com:8443
+    x-incus:
+      environment.INCUS_COMPOSE_DNS_INCUS: https://incus.example.com:8443
+      oci.dns.nameservers: 192.168.40.1
+services:
+  web:
+    image: docker.io/alpine:edge
+`,
+			expected: XICDNS{
+				Incus: "https://incus.example.com:8443",
+				Zone:  "myproject.incus",
+				XIncus: map[string]string{
+					"environment.INCUS_COMPOSE_DNS_INCUS": "https://incus.example.com:8443",
+					"oci.dns.nameservers":                 "192.168.40.1",
+				},
 			},
 		},
 	}
@@ -930,12 +961,14 @@ func TestDNSConfigEmptyWithoutExtension(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.False(t, proj.ClientConfig.DNS.Disabled)
+	assert.Empty(t, proj.ClientConfig.DNS.Incus)
 	assert.Empty(t, proj.ClientConfig.DNS.Network)
 	assert.Empty(t, proj.ClientConfig.DNS.IPv4Address)
 	assert.Empty(t, proj.ClientConfig.DNS.IPv6Address)
 	assert.False(t, proj.ClientConfig.DNS.NoMetrics)
 	assert.Empty(t, proj.ClientConfig.DNS.Scope)
 	assert.Empty(t, proj.ClientConfig.DNS.Forwarders)
+	assert.Empty(t, proj.ClientConfig.DNS.XIncus)
 	assert.Equal(t, proj.Name+"."+
 		DefaultDNSZoneSuffix, proj.ClientConfig.DNS.Zone)
 }

@@ -109,9 +109,14 @@ func dnsUp(ctx context.Context, p *project.Project, c *client.Client, args dnsUp
 		forward = args.Forward
 	}
 
-	var incus *url.URL
+	dnsIncus := p.ClientConfig.DNS.Incus
 	if args.Incus != "" {
-		incus, err = url.Parse(args.Incus)
+		dnsIncus = args.Incus
+	}
+
+	var incus *url.URL
+	if dnsIncus != "" {
+		incus, err = url.Parse(dnsIncus)
 		if err != nil {
 			c.LogError("Parsing the dns incus URL failed", "error", err)
 			return errLogged.Wrap(errors.New("parsing error"))
@@ -138,6 +143,7 @@ func dnsUp(ctx context.Context, p *project.Project, c *client.Client, args dnsUp
 		stackWorkers:  args.Workers,
 		allowTransfer: allowTransfer,
 		trace:         args.Trace,
+		xIncus:        p.ClientConfig.DNS.XIncus,
 	}
 
 	c.LogDebug("DNS",
@@ -569,11 +575,16 @@ func dnsUpGlobal(ctx context.Context, gc *client.GlobalClient, cfg project.XICDN
 		forward = args.Forward
 	}
 
-	var incus *url.URL
+	dnsIncus := cfg.Incus
 	if args.Incus != "" {
+		dnsIncus = args.Incus
+	}
+
+	var incus *url.URL
+	if dnsIncus != "" {
 		var err error
 
-		incus, err = url.Parse(args.Incus)
+		incus, err = url.Parse(dnsIncus)
 		if err != nil {
 			gc.LogError("Parsing the dns incus URL failed", "error", err)
 			return errLogged.Wrap(errors.New("parsing error"))
@@ -600,6 +611,7 @@ func dnsUpGlobal(ctx context.Context, gc *client.GlobalClient, cfg project.XICDN
 		stackWorkers:  args.Workers,
 		allowTransfer: allowTransfer,
 		trace:         args.Trace,
+		xIncus:        cfg.XIncus,
 	}
 
 	release, err := upgradeGlobalProject(ctx, gc, dnsNetwork)
