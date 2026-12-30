@@ -277,9 +277,10 @@ func upgradeGlobalProject(ctx context.Context, gc *client.GlobalClient, network 
 
 	certs, err := conn.GetCertificates(ctx)
 	if err == nil {
-		want := healthdCertName(gc.GlobalProject(), true)
+		healthdWant := healthdCertName(gc.GlobalProject(), true)
+		dnsWant := dnsCertName(gc.GlobalProject(), true)
 		for _, cert := range certs {
-			if cert.Name == want {
+			if cert.Name == healthdWant || cert.Name == dnsWant {
 				_ = conn.DeleteCertificate(ctx, cert.Fingerprint)
 			}
 		}
