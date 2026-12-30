@@ -984,17 +984,50 @@ func TestUpdatedReportsAStoppedInstance(t *testing.T) {
 	s.silent(t)
 }
 
-func TestDiscoverResultIgnoresUninterestingInstances(t *testing.T) {
+// TestRunDrainsMoreUnwatchedInstancesThanResultsHold covers Run being the only
+// reader of its results: an event that sends one waits for itself.
+func TestRunDrainsMoreUnwatchedInstancesThanResultsHold(t *testing.T) {
 	t.Parallel()
 
-	for _, err := range []error{ErrInstanceNoHealthcheck} {
-		t.Run(err.Error(), func(t *testing.T) {
+	for _, action := range []string{
+		incusApi.EventLifecycleInstanceStarted,
+		incusApi.EventLifecycleInstanceStopped,
+		incusApi.EventLifecycleInstanceUpdated,
+	} {
+		t.Run(action, func(t *testing.T) {
 			t.Parallel()
 
-			s := newScheduler(t)
-			s.result(instanceResult{kind: instanceResultDiscovered, name: "web-1", err: err})
+			const events = 100
 
-			require.Empty(t, s.instances)
+			in, out := make(chan iutil.Command, 1), make(chan iutil.Command, 1)
+			passed := 0
+
+			p := New(slog.Default())
+			require.NoError(t, p.Setup(iutil.SetupArgs{
+				Conn:       refusedConn(t),
+				CommandIn:  in,
+				CommandOut: out,
+				Next:       func(_ *iutil.Event) { passed++ },
+			}))
+
+			read := iutil.NewInstance(true, "", map[string]string{}, nil, []iutil.InstanceInterface{}, map[string]*iutil.Network{})
+			for i := range events {
+				p.Handle(iutil.NewEvent(time.Now(), action, "healthd-drain", "web-"+strconv.Itoa(i), "").WithInstance(read, false))
+			}
+			in <- iutil.Command{}
+
+			done := make(chan error, 1)
+			go func() { done <- p.Run(t.Context()) }()
+
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(resultGrace):
+				t.Fatal("Run is stuck")
+			}
+
+			require.Len(t, out, 1)
+			require.Equal(t, events, passed)
 		})
 	}
 }

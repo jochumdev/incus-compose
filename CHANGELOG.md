@@ -46,6 +46,8 @@ form.
 
 ### Fixed
 
+- `ic-healthd` no longer stops checking for good, or hangs on shutdown, when
+  many instance events and check results arrive at once. (by @jochumdev)
 - Failures are shown as errors in the progress output, no longer as warnings.
   (by @jochumdev)
 - When an action fails for several reasons, all of them are reported, also when
