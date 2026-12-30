@@ -37,6 +37,9 @@ form.
 - Replacing `ic-healthd` with a newer image keeps its storage volume, so the
   sidecar keeps its certificate instead of enrolling a new one and leaving the
   old one in the trust store. (by @jochumdev)
+- `up` no longer shows a warning for a shared sidecar that is already running;
+  the progress renderer saw `ErrRunning` before the ignore hook could suppress
+  it. (by @jochumdev)
 
 ## [v1.5.2] - 2026-12-26
 

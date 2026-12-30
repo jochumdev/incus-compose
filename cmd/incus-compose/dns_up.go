@@ -213,10 +213,12 @@ func dnsUp(ctx context.Context, p *project.Project, c *client.Client, args dnsUp
 		}
 	}
 
-	hc.IgnoreError(client.ActionStart, client.ErrRunning)
 	if progress != nil {
 		progress.Attach(hc)
 	}
+	// After the renderer: hooks run last-registered first, so this has to nil
+	// the error out before the renderer would draw it.
+	hc.IgnoreError(client.ActionStart, client.ErrRunning)
 
 	stack := client.NewStack(hc, client.StackWorkers(params.stackWorkers), client.StackFailFast())
 
@@ -634,6 +636,8 @@ func dnsUpGlobal(ctx context.Context, gc *client.GlobalClient, cfg project.XICDN
 		defer progress.Stop(hc)
 	}
 
+	// After the renderer: hooks run last-registered first, so this has to nil
+	// the error out before the renderer would draw it.
 	hc.IgnoreError(client.ActionStart, client.ErrRunning)
 
 	return dnsEnsure(ctx, hc, client.NewStack(hc, client.StackWorkers(params.stackWorkers), client.StackFailFast()), params)

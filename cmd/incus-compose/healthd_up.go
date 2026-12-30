@@ -167,10 +167,12 @@ func healthdUp(ctx context.Context, p *project.Project, c *client.Client, args h
 	}
 
 	// A daemon another project already started is the normal case, not an error.
-	hc.IgnoreError(client.ActionStart, client.ErrRunning)
 	if progress != nil {
 		progress.Attach(hc)
 	}
+	// After the renderer: hooks run last-registered first, so this has to nil
+	// the error out before the renderer would draw it.
+	hc.IgnoreError(client.ActionStart, client.ErrRunning)
 
 	stack := client.NewStack(hc, client.StackWorkers(params.stackWorkers), client.StackFailFast())
 
