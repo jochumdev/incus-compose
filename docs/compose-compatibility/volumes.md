@@ -1,38 +1,28 @@
 # Volumes
 
-- Named volumes (Incus custom storage volumes)
-- Bind mounts - pass-through when incusd runs on your machine (or against a
-  remote server with `x-incus-compose.remote: true` / `--allow-remote-mounts`),
-  or copied in with `x-incus-compose.seed` against any server (see
-  [Extras](../extras.md#volume-seeding))
-- Read-only volumes
-- Automatic UID/GID shifting
-- tmpfs mounts (with optional size limit)
-- `x-incus` extension - pass any Incus volume config key directly (see
-  [Extras](../extras.md#volumes))
-- `x-incus-compose.pool` - select the storage pool for a named volume (see
-  [Extras](../extras.md#volume-pool))
-- `name:` - name the Incus volume instead of after the compose key (see below)
-- `x-incus-compose.seed` - copy a bind mount's source into the instance (see
-  [Extras](../extras.md#volume-seeding))
-- `x-incus-compose.remote` - allow a pass-through bind mount on a remote Incus
-  server (see [Extras](../extras.md#remote-bind-mounts))
-- Image volumes - a path the image declares as `VOLUME` gets one of its own (see
-  below)
-- Prefetching - a volume starts from what the image ships at its target (see
-  below)
-- External volumes - use a pre-existing Incus storage volume under its own name
-  (see below)
+Supported:
 
-Not supported:
+- named volumes, as Incus storage volumes
+- [external volumes](#external-volumes)
+- volumes an [image declares](#image-volumes)
+- bind mounts: directly when Incus runs on your machine, or
+  [copied](../extras.md#volume-seeding) to any server. For a path on the server
+  itself see [Remote bind mounts](../extras.md#remote-bind-mounts)
+- `read_only`
+- `tmpfs`, with an optional `size`
+- the storage pool, with [`x-incus-compose.pool`](../extras.md#volume-pool)
+- any Incus option, with [`x-incus`](../extras.md#volumes)
 
-- Volume driver options
+Not supported: `driver_opts`, `subpath` and `labels`.
+
+Files in a volume
+[belong to the user of the image](differences.md#volume-permissions).
 
 ## Volume Names
 
-A named volume is created as `vol-` plus its compose key. Set `name:` to choose
-the rest: it is sanitized the way an instance name is, lowercased with
-underscores and special characters turned into hyphens.
+The Incus volume is named `vol-` plus the name in the compose file. `name:`
+replaces the second part. Uppercase letters, underscores and special characters
+are converted.
 
 ```yaml
 services:
@@ -46,14 +36,12 @@ volumes:
     name: family-photos # the Incus volume is vol-family-photos
 ```
 
-Everything in a pool shares one namespace, so the `vol-` prefix is kept to tell
-incus-compose volumes from the ones you or something else created there.
+`incus-compose list` shows both names.
 
 ## External Volumes
 
-Mark a volume as `external: true` to use a storage volume that already exists in
-Incus. incus-compose will never create or delete an external volume, not even
-with `down --volumes`, and `up` fails if it does not exist.
+With `external: true` a volume that exists in Incus is used. incus-compose never
+creates or deletes it, and `up` fails when it is missing.
 
 ```yaml
 services:
@@ -65,107 +53,83 @@ services:
 volumes:
   photos:
     external: true
+    name: family-photos # when the Incus volume has another name
 ```
 
-An external volume keeps its own name: `photos` above is the Incus volume
-`photos`, not `vol-photos`. Set `name:` when the Incus volume is not called what
-the compose file calls it:
-
-```yaml
-volumes:
-  photos:
-    external: true
-    name: family-photos
-```
-
-The volume has to live in the project's own Incus project and in the storage
-pool the service uses (`x-incus-compose.pool`, else the default pool). Create it
-there, or move it there, before the first `up`:
+An external volume has no `vol-` prefix. It has to be in the Incus project of
+the compose project, and in the storage pool the service uses. To create it
+there before the first `up`:
 
 ```bash
-incus-compose incus storage volume create default photos
+incus-compose incus storage volume create default family-photos
 ```
 
-incus-compose did not create the volume, so it does not check its
-`security.shifted` / `initial.uid` / `initial.gid` against the image either; the
-files in it keep whatever owner they already have.
+Its files keep the owner they have.
 
-:::warning `down --project` deletes the Incus project and everything in it,
-external volumes included. Keep a volume you want to outlive the project in a
-project of its own, or back it up first. :::
+> **Warning:** `down --project` deletes the Incus project and everything in it,
+> external volumes included. [Back up](../cli-reference/extensions/backup.md)
+> what you want to keep.
 
 ## Image Volumes
 
-A path an image declares as `VOLUME` gets a storage volume of its own, named
-after the service and mounted there:
+A path that the image declares as `VOLUME` gets a storage volume, so its data
+survives:
 
 ```yaml
 services:
   store:
-    image: ghcr.io/isso-comments/isso:latest
+    image: ghcr.io/isso-comments/isso:latest # declares /config and /db
 ```
 
-isso declares `/config` and `/db`, so `store` comes up with a volume at each.
-Without them Incus mounts a tmpfs over those paths, and isso's database is gone
-on the next restart.
-
-This isn't limited to declared `VOLUME` paths: an application container's rootfs
-resets to the base image on every restart, so anything written directly into the
-filesystem outside a mount is gone the next time it restarts too. A bind mount
-target must already exist in the image, or live on storage that persists
-independently, since it cannot be created this way.
-
-Declaring anything at the same target takes it over, which is how you choose the
-pool, the size, or that the path should not persist at all:
+The volume is named after the service and the path, here `vol-auto-store-db`,
+and all replicas share it. To choose the pool or the size, or to not keep the
+data, mount something at that path yourself:
 
 ```yaml
 services:
   store:
     image: ghcr.io/isso-comments/isso:latest
     volumes:
-      - db:/db # a volume of your own, with your own x-incus keys
+      - db:/db
       - type: tmpfs
-        target: /config # deliberately empty on every start
+        target: /config # empty on every start
 ```
 
-One volume per service, shared by its replicas. Turn the whole thing off for a
-project with:
+`down --volumes` deletes these volumes only together with their instances. After
+a plain `down` they stay, the next `up` uses them again, and `down --project`
+deletes them.
+
+To turn this off for a project:
 
 ```yaml
 x-incus-compose:
   auto-volumes: false
 ```
 
-The volume is named after the service and the path, `vol-auto-store-db`, so it
-cannot collide with a name you chose. An instance brings its volumes up and
-takes them down again, so `down --volumes` removes them - after a plain `down`
-there is no instance left to ask, and `down --project` is what clears them. The
-next `up` recreates the instance and adopts the same volumes.
+> **Only volumes last.** What a service writes outside a mount is gone when its
+> instance is
+> [recreated](../cli-reference/up-and-down.md#when-an-instance-is-recreated).
 
 _Since: v1.3.0_
 
 ## Prefetching
 
-A volume created empty starts from whatever the image holds at the path it is
-mounted over, as docker fills an empty volume from the image. This matters for a
-config directory the image ships:
+A new, empty volume is filled with what the image has at that path, as with
+docker:
 
 ```yaml
 services:
   web:
     image: docker.io/nginx:alpine
     volumes:
-      - conf:/etc/nginx/conf.d
+      - conf:/etc/nginx/conf.d # starts with the image's default.conf
 
 volumes:
   conf:
 ```
 
-`conf` arrives holding the image's `default.conf` instead of being empty. Only
-volumes are filled, never bind mounts, and only on first creation - a volume
-that already exists is left alone, whatever the image says.
-
-`nocopy` keeps it empty:
+This happens once, when the volume is created, and never for bind mounts. To
+keep the volume empty:
 
 ```yaml
 volumes:
@@ -176,9 +140,7 @@ volumes:
       nocopy: true
 ```
 
-Plain files and directories are copied, with their mode and owner. Symlinks,
-devices, sockets and fifos are skipped and named in a warning; docker copies
-them. A path the image does not have, or that holds nothing, leaves an empty
-volume and is not an error.
+Files and directories are copied with their mode and owner. Symlinks, devices,
+sockets and pipes are skipped, with a warning.
 
 _Since: v1.3.0_

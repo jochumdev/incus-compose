@@ -1,174 +1,118 @@
 # Storage Volume
 
-Beyond the standard Ensure/Start/Delete lifecycle, `StorageVolume` exposes raw
-SFTP access to the volume's contents and an advisory file lock built on it.
+A volume can be ensured, started, deleted, backed up and restored like any other
+resource. This page is about what is special: it can be filled when it is
+created, and it can hold locks.
+
+| Config field    | What it does                                                         |
+| --------------- | -------------------------------------------------------------------- |
+| `Shifted`       | `security.shifted`, so instances with different ID maps can share it |
+| `Owner`, `User` | Who owns its root. Else the user of `ImageResource`                  |
+| `HostPath`      | Copy this local directory into it on start                           |
+| `Prefetch`      | Fill it from this path in `ImageResource` when it is created         |
+| `External`      | It has to exist, and is never deleted                                |
+| `Extensions`    | Raw Incus config, wins over what is generated                        |
+
+The owner is written once, when the volume is created. `Start` compares it with
+what the image wants now, and a difference is `ErrVolumeMismatch`.
 
 ## SFTP
 
 ```go
-func (r *StorageVolume) SFTP(ctx context.Context) (*sftp.Client, error)
+sc, err := vol.SFTP(ctx)
 ```
 
-Returns a new SFTP connection to the volume (`ErrNotEnsured` if the volume
-hasn't been ensured yet). The caller closes it.
+You get the full `github.com/pkg/sftp` client and close it yourself. For a file
+that others read, write a temporary one and move it with `PosixRename`, so
+nobody sees half of it.
 
-It is also how `StorageVolumeConfig.HostPath` seeds a volume on `Start()`: the
-source is walked once up front for the total size, then copied file by file over
-one connection, reporting progress like an image upload - percent and bytes of
-the total, throttled - on the volume's start line.
+Close it when the work is done. An open connection keeps the volume mounted.
+Opening another one is cheap, since Incus already runs the process that serves
+it.
 
-**No `ReadFile`/`WriteFile` wrapper.** The full `github.com/pkg/sftp` client is
-exposed - `OpenFile`, `Stat`, `Rename`, `ReadDir`, `PosixRename` - rather than a
-two-method wrapper that would keep growing and hide the primitives.
-`PosixRename` gives write-temp-then-rename for atomic document updates (e.g. a
-manifest file), so a reader never sees a partial write; it's an OpenSSH protocol
-extension, but client and server both run `github.com/pkg/sftp`, so it's always
-available here.
+Deleting the volume does not wait for connections, they just break.
 
 ## Prefetch
 
-`StorageVolumeConfig.Prefetch` names a path in `ImageResource`, and a volume
-created with it starts from what the image holds there. It sits beside
-`HostPath`, which is the same idea with a local directory as the source.
+A new volume starts with what the image has at a path, as in Docker:
 
-An image has no file API, so the bytes come from an instance:
-
+```go
+vol, err := c.Resource(client.KindStorageVolume, "data", &client.StorageVolumeConfig{
+    ImageResource: image,
+    Prefetch:      "/var/lib/postgresql/data",
+    Shifted:       true,
+})
 ```
-create the volume
-  copy that path's tree in over two SFTP connections
-```
 
-The source is `Image.SFTP` - a stopped instance of the image, which mounts no
-disk devices, so nothing has to be attached or detached and it never touches the
-volume it fills. It belongs to the image, not to this copy: several volumes off
-one image share it, and `Client.Done` removes it. See
+The files come from a stopped instance of the image, see
 [Image - Reading the image](image.md#reading-the-image).
 
-Ownership is replayed as the endpoint reports it: container-native ids, which a
-`security.shifted` volume then shows unchanged inside the instance. The volume's
-root takes the source directory's own mode and owner.
+- Files and directories are copied with mode and owner. The root of the volume
+  takes those of the directory in the image.
+- Symlinks, devices, sockets and fifos are skipped, and a warning names them.
+- Hard links become separate files.
+- When the copy fails, the volume is deleted and the ensure fails. An
+  application on half of its data would look fine and not be.
 
-Plain files and directories are copied. Symlinks, devices, sockets and fifos are
-skipped and named in a warning. Nothing is deduplicated, so hardlinks arrive as
-copies - SFTP reports no link count to notice them by.
-
-A failure drops the volume and fails the ensure. Failing hard is deliberate,
-since a half filled volume where data was expected starts an application that
-looks fine and is not.
-
-There is no total to report progress against - the size of a path inside an
-image is only knowable by walking it, which is the copy itself - so the copy
-reports what it has moved so far and the renderer draws a spinner.
+The size is not known before, so progress shows what was copied so far.
 
 ## VolumeLock
 
 ```go
-func (r *StorageVolume) Lock(ctx context.Context, sc *sftp.Client, name string, stale time.Duration) (*VolumeLock, error)
-func (l *VolumeLock) Unlock() error
+lock, err := vol.Lock(ctx, sc, "image/alpine", 2*time.Minute)
+if err != nil {
+    return err
+}
+
+defer func() { _ = lock.Unlock() }()
 ```
 
-`Lock` acquires the named advisory lock on the volume, blocking until it is held
-or `ctx` is done. `sc` is caller-owned: the caller opens it (via `SFTP()`) and
-must keep it open for the whole critical section - `Lock` uses it for the
-acquire, and when `stale > 0` the background heartbeat keeps using it too.
-`Unlock` never closes it.
+`Lock` waits until it has the lock or `ctx` ends. The connection is yours, and
+it has to stay open until `Unlock`. For locks between incus-compose runs use
+[`Global().Lock`](locking.md), which brings the volume and the connection.
 
-`stale` selects one of two modes:
+The last argument is called `stale`:
 
-| `stale` | Behavior                                                                                                                                 | Fits                                                                                                                                                        |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`     | Never taken over; holder never refreshes it                                                                                              | Infrequent, operator-driven locks. A crashed holder leaves a stuck lock - a visible failure naming the file to remove, instead of a silent correctness bug. |
-| `> 0`   | A background goroutine refreshes the lock's mtime every `stale/3`; another caller's `Lock` reaps it once its mtime is older than `stale` | Frequent, unattended locks where a crashed holder must not block everyone else forever.                                                                     |
+| `stale` | A crashed holder                                            | Use it for                         |
+| ------- | ----------------------------------------------------------- | ---------------------------------- |
+| `0`     | Blocks everybody until somebody deletes the file            | Rare work that an operator watches |
+| `> 0`   | Is taken over once the lock was not refreshed for that long | Frequent work that nobody watches  |
 
 ```mermaid
 flowchart TD
-    S(["Lock(ctx, sc, name, stale)"]) --> OP["OpenFile with<br/>O_CREATE, O_EXCL, O_WRONLY"]
-    OP -->|created| OWN["write host:pid:rand"]
-    OP -->|exists| ST{"stale > 0?"}
+    S(["Lock(ctx, sc, name, stale)"]) --> OP["create the file,<br/>O_CREATE and O_EXCL"]
+    OP -->|created| OWN["write owner and time"]
+    OP -->|exists| ST{"stale > 0 and the time<br/>in it older than stale?"}
 
-    ST -->|no| WAIT["wait, retry<br/>until ctx is done"]
-    ST -->|yes| MT{"mtime older<br/>than stale?"}
-    MT -->|no| WAIT
-    MT -->|yes| REAP[remove the lock file]
+    ST -->|no| WAIT["wait 250 ms"]
+    ST -->|yes| REAP["delete the file"]
     REAP --> WAIT
     WAIT --> OP
 
-    OWN --> HB{"stale > 0?"}
-    HB -->|yes| BEAT["heartbeat goroutine:<br/>Chtimes every stale/3"]
-    HB -->|no| HELD
-    BEAT --> HELD([lock held])
+    OWN --> HELD(["held, with stale > 0<br/>the time is rewritten<br/>every stale / 3"])
 
     HELD --> UL(["Unlock()"])
-    UL --> CHK{"file still names<br/>this holder?"}
-    CHK -->|yes| DEL[delete the lock file]
-    CHK -->|no| KEEP["leave it - someone<br/>reaped and took over"]
+    UL --> CHK{"file still names<br/>this owner?"}
+    CHK -->|yes| DEL["delete the file"]
+    CHK -->|no| KEEP["leave it, somebody<br/>took over"]
 ```
 
-### Why `O_EXCL`, not read-compare-write
+**The server's kernel does the locking.** `O_EXCL` goes through SFTP unchanged
+and ends in one `openat` on the server. The volume file API of Incus can only
+overwrite or append, so a lock on top of it would be a guess.
 
-Incus' own volume-file endpoint only supports `overwrite`/`append` and has no
-ETag, so there is no "create only if absent" - the naive lock is write
-timestamp, sleep, re-read, compare, which is a timing-based approximation, not a
-real exclusion.
+**The file has two lines:** the owner as `host:pid:random`, and the time of the
+last refresh in nanoseconds. The owner never decides who has the lock, only
+whether `Unlock` may delete the file.
 
-`GetStoragePoolVolumeFileSFTP` gives real POSIX semantics instead:
+**The time comes from the clock of the holder.** Machines that share a server
+should agree on the time to well within `stale`. The file's modification time is
+used only when there is no time in it.
 
-```go
-f, err := sc.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
-// err == nil          -> the lock is ours
-// file already exists -> it is theirs
-```
-
-Verified through all three hops: `pkg/sftp` maps `os.O_EXCL` to `sshFxfExcl`;
-Incus serves volume SFTP with `sftp.NewServer`; that server maps `sshFxfExcl`
-back to `os.O_EXCL`. It bottoms out in one `openat(O_CREAT|O_EXCL)` - the kernel
-does the mutual exclusion, nothing in incus-compose has to.
-
-### Ownership is diagnostic only
-
-The lock file's contents (`host:pid:rand`) are never consulted to decide who
-holds the lock - `O_EXCL` alone does that. They matter only at `Unlock` time:
-the file is deleted **only if it still names the current holder as owner**. A
-stale takeover may have replaced it with someone else's lock in the meantime;
-deleting unconditionally would delete the new holder's lock instead of this one.
-
-### Stale takeover
-
-On an acquire failure with `stale > 0`, `Lock` stats the lock file; if its mtime
-is older than `stale`, it removes the file and lets the retry loop race for it
-again. Two callers reaping at the same moment is benign - both then contend on
-the same `O_EXCL` create and exactly one wins. mtime comes from the server's
-filesystem clock rather than each client's own clock, which retires most of the
-clock-skew question.
-
-The heartbeat, where running, is nothing more than `Chtimes` on the lock path
-over the same connection passed to `Lock` - no re-read, no compare, no ownership
-inference.
-
-### Connection lifetime
-
-Reconnecting to a volume's SFTP endpoint is cheap: the server dials an
-already-running `forkfile` process over its Unix socket instead of spawning one
-and re-mounting the volume (`internal/server/storage/drivers/volume.go:796`,
-`FileSFTPConn`). That's why a competing `Lock` call, or unrelated volume I/O
-elsewhere, can each open their own `sc` via `SFTP()` rather than needing to
-share or pool one.
-
-The other direction matters more: **holding a connection open keeps the volume
-mounted for as long as you hold it**, and volume deletion doesn't wait for
-that - `StopForkfile` unconditionally `SIGKILL`s the forkfile process on delete
-(`internal/server/storage/backend.go:6218,6329`), regardless of whether a client
-is still connected. So `sc`'s lifetime should track the work that actually needs
-it (the lock's critical section), not be cached or reused across unrelated
-operations.
+Two callers may take over a dead lock at the same moment. Both then try to
+create the file, and one of them wins.
 
 ## See Also
 
-`client/resource_storage_volume_lock_test.go` has the call-site shapes for every
-scenario above (acquire/release, blocking on `ctx`, stale takeover after a
-simulated crash, a live heartbeat resisting takeover, the ownership-check safety
-case) against a real Incus - they're the canonical examples, not reproduced
-here.
-
-- [Errors](errors.md) - `ErrNotEnsured` and friends
-- [Client Package](index.md) - the wider resource model this fits into
+- [Locking](locking.md) - the locks incus-compose takes
+- `client/resource_storage_volume_lock_test.go` - every case above as a test

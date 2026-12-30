@@ -1,175 +1,100 @@
 # Terminology
 
-If you're new to incus-compose, this page helps you translate between Docker
-Compose, Incus, and incus-compose terms. incus-compose sits between three
-vocabularies:
+You write Compose, Incus runs it, and `incus-compose` adds a few words of its
+own in between. This page says what is what.
 
-- **Docker Compose** - what you write in `compose.yaml` (service, network,
-  volume).
-- **Incus** - what actually runs (instance, project, profile, image).
-- **incus-compose** - the glue and its own concepts (the ic-healthd sidecar, the
-  image cache, name sanitization).
+## From Compose to Incus
 
-The same word sometimes means different things in each, and the same concept
-sometimes has two names. This page disambiguates them.
+| In your compose file       | On the Incus server                    | Good to know                                                                                                         |
+| -------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| service                    | one instance per replica               | Named `web-1`, `web-2`, or after `container_name`                                                                    |
+| project                    | project                                | Named after the directory, `name:` or `-p`, [sanitized](developer/index.md#name-sanitization) for Incus              |
+| network                    | OVN network or managed bridge          | Named `{project}-{network}`, or [a hash](compose-compatibility/differences.md#network-naming) if that is too long    |
+| named volume               | custom storage volume                  | Named `vol-{volume}`, with file ownership [shifted](compose-compatibility/differences.md#volume-permissions) for you |
+| bind mount                 | disk device                            | A path on the server; [`seed`](extras.md#volume-seeding) copies your files there                                     |
+| `image:`                   | image                                  | Pulled once into the [cache](getting-started/index.md#image-caching), then copied into the project                   |
+| `ports:`                   | proxy device                           | Or [kernel NAT](compose-compatibility/differences.md#port-publishing), per port                                      |
+| `secrets:` and `configs:`  | files inside the instance              | See [Secrets and configs](compose-compatibility/secrets-and-configs.md)                                              |
+| `healthcheck:`, `restart:` | the [`ic-healthd`](healthd.md) sidecar | Checks and restarts your instances                                                                                   |
+| service names              | the [`ic-dns`](dns.md) sidecar         | `db` answers with the addresses of all its replicas                                                                  |
 
-## Quick mapping
+## Same word, two meanings
 
-```mermaid
-flowchart LR
-    subgraph C["Docker Compose - what you write"]
-        direction TB
-        SVC[service]
-        CPRJ[the compose project]
-        CNET[network]
-        CVOL[named volume]
-        CBIND[bind mount]
-        CIMG["image, an OCI reference"]
-        CHC["healthcheck / restart"]
-    end
+- **Container:** Incus calls everything it runs an _instance_, which is either a
+  container or a virtual machine. Where `docker compose` says container, these
+  docs mostly say instance.
+- **Project:** the Compose project is your compose file and its directory. The
+  Incus project is the space on the server that holds the instances, volumes and
+  images made from it. `incus-compose` creates one for each Compose project.
+- **Profile:** a Compose profile is a group of services you switch on with
+  `--profile`. An Incus profile is a reusable set of instance options and
+  devices. They have nothing to do with each other.
+- **Image:** an OCI image, such as `docker.io/nginx:alpine`, holds an
+  application. A native Incus image, such as `images:debian/trixie`, holds a
+  whole Linux system with its own init. `image:` takes both.
+- **Remote:** an Incus server you talk to, or a place images come from. The
+  common registries are [built in](compose-compatibility/differences.md#images).
 
-    subgraph I["Incus - what actually runs"]
-        direction TB
-        INST["one instance per replica<br/>web-1, web-2, ..."]
-        IPRJ["project<br/>sanitized name"]
-        IBR["managed bridge<br/>hashed if the name is long"]
-        IVOL["custom storage volume<br/>UID/GID shifted"]
-        IDISK["disk device<br/>host path, local Incus only"]
-        IIMG["image<br/>cached, then copied per project"]
-        HD["ic-healthd sidecar<br/>Incus does not do this itself"]
-    end
+## Incus words
 
-    SVC --> INST
-    CPRJ --> IPRJ
-    CNET --> IBR
-    CVOL --> IVOL
-    CBIND --> IDISK
-    CIMG --> IIMG
-    CHC --> HD
-```
+- **System container:** a container that boots a Linux system and is maintained
+  like a machine.
+- **Storage pool:** where volumes live, for example on ZFS or Btrfs. Pick one
+  per volume with [`x-incus-compose.pool`](extras.md#volume-pool).
+- **Proxy device:** forwards a port on the host into an instance.
+- **OVN:** virtual networks that can span the members of a cluster. Used
+  [when the server has it](compose-compatibility/networks.md#network-drivers-ovn-and-bridge),
+  bridges otherwise.
 
-| Compose term          | Incus term                  | Notes                                                           |
-| --------------------- | --------------------------- | --------------------------------------------------------------- |
-| service               | instance(s)                 | One service becomes one or more instances (one per replica).    |
-| (the compose project) | project                     | Each compose project maps to its own Incus project.             |
-| network               | network (bridge)            | Compose network becomes an Incus managed bridge.                |
-| named volume          | custom storage volume       | With automatic UID/GID shifting.                                |
-| bind mount            | disk device (host path)     | Needs incusd on this machine, or `x-incus-compose.seed`.        |
-| image (OCI ref)       | image (cached, per-project) | Pulled via an OCI remote, cached, then copied into the project. |
-| healthcheck / restart | (enforced by ic-healthd)    | Incus does not run these; the sidecar does.                     |
-| -                     | profile                     | Incus-only; no compose equivalent.                              |
+## incus-compose words
 
-## Core distinctions
+- **Stack:** everything in one compose file.
+- **Sidecar:** `ic-healthd` or `ic-dns`. One of each serves all projects, unless
+  a project asks for its own with `scope: project`.
+- **Global project:** the Incus project `incus-compose`, home of the shared
+  sidecars.
+- **Image cache:** the Incus project `incus-compose-cache`. It keeps pulled
+  images for all projects and survives `down --project`.
+- **Backup project:** the Incus project `{project}-backup`, where
+  [`backup`](cli-reference/extensions/backup.md) keeps its copies.
+- **One-off:** the instance [`run`](cli-reference/exec-run-and-cp.md) starts for
+  a single command.
+- **Init container:** an instance that runs a
+  [`pre_start`](compose-compatibility/services.md#pre_start) command before the
+  service starts.
+- **[`x-incus`](extras.md#x-incus):** hands options to Incus as they are.
+- **[`x-incus-compose`](extras.md#x-incus-compose):** switches on features of
+  `incus-compose` itself.
+- **[`compose.incus.yaml`](extras.md#the-incus-override-file):** the companion
+  to `compose.yaml` for Incus settings, loaded automatically.
 
-### Service vs Instance vs Container
+## Contributor words
 
-- **Service** - a Compose concept: one entry under `services:` in your
-  `compose.yaml`. It is a _definition_, not a running thing.
-- **Instance** - an Incus concept: a single running (or stopped) workload. This
-  is what a service becomes. With
-  [`deploy.replicas`](compose-compatibility/index.md) a single service produces
-  several instances named `{service}-{index}` (e.g. `web-1`, `web-2`). A service
-  with no replicas still becomes one instance, `{service}-1`.
-- **Container** - informal. An Incus instance is either a _container_ or a
-  _virtual machine_. incus-compose creates containers from OCI images.
-  "Container" and "instance" are often used interchangeably, but "instance" is
-  the precise term.
+You meet these in the code and the [developer docs](developer/index.md).
 
-### Project (two layers)
-
-"Project" is overloaded:
-
-- **Compose project** - the directory and `compose.yaml` you run against; named
-  after the directory by default, overridable with `-p`.
-- **Incus project** - an isolation boundary inside Incus (its own instances,
-  networks, volumes). incus-compose creates one Incus project per compose
-  project, using a [sanitized name](developer/index.md#name-sanitization).
-
-### Network
-
-- **Compose network** - an entry under `networks:`.
-- **Incus network** - a managed bridge created for it. Long names are hashed to
-  fit the Linux interface limit; see
-  [Network Naming](compose-compatibility/differences.md#network-naming).
-
-### Volume vs Bind mount
-
-- **Named volume** (`data:/var/lib/app`) - becomes an Incus **custom storage
-  volume** with automatic UID/GID shifting. Works locally and remotely.
-- **Bind mount** (`./config:/etc/app`) - mounts a host path directly, so the
-  path must be on the machine incusd runs on. With
-  [`x-incus-compose.seed`](extras.md#volume-seeding) the files are copied to the
-  server instead, which works against any remote. See
-  [Volumes](compose-compatibility/volumes.md).
-
-### Image (OCI vs native)
-
-- **OCI image** - a standard container image (e.g. `docker.io/nginx:alpine`),
-  pulled through an Incus **OCI remote**.
-- **Native Incus image** - an Incus system-container/VM image. incus-compose
-  works primarily with OCI images.
-- Images flow Registry -> Cache -> Project; see
-  [Image Caching](getting-started/index.md#image-caching) and the
-  [3-stage flow](developer/index.md#image-caching-3-stage-flow).
-
-## Incus terms
-
-- **Profile** - a reusable set of instance config and devices. No Compose
-  equivalent.
-- **Remote** - a named Incus endpoint or registry. The common OCI registries are
-  built in; anything else is added with `incus remote add --protocol oci ...`
-  before images can be pulled from it.
-- **Storage pool** - where volumes live. Select a non-default pool per named
-  volume with [`x-incus-compose.pool`](extras.md#volume-pool).
-- **Operation** - an asynchronous Incus task (start, copy, etc.). The client
-  waits on it; a successful start operation means the instance reached running.
-- **Proxy device** - how published `ports:` are forwarded (not iptables NAT).
-
-## incus-compose terms
-
-- **ic-healthd / sidecar** - a small daemon incus-compose runs to enforce
-  `healthcheck`, `restart:`, and `depends_on: service_healthy`. Incus does not
-  do these itself. It is transparent in normal use but a core component; see
-  [Health Checking](healthd.md) and
-  [Debugging ic-healthd](healthd.md#debugging-ic-healthd).
-- **Image cache** - a separate Incus project holding pulled images so repeated
-  `up` + `down --project` runs are fast and avoid registry rate limits.
-  Configurable via `INCUS_COMPOSE_IMAGE_CACHE`.
-- **Name sanitization** - the rules that turn compose names into valid Incus
-  project, instance, and network names; see
-  [Name Sanitization](developer/index.md#name-sanitization).
-- **`x-incus`** - a compose extension to pass raw Incus options verbatim to
-  instances, networks, and volumes; see [x-incus](extras.md#x-incus).
-- **`x-incus-compose`** - a compose extension for incus-compose-specific
-  features (e.g. `healthd`, volume `pool`); see
-  [x-incus-compose](extras.md#x-incus-compose).
-- **`compose.incus.yaml`** - an optional override file loaded automatically
-  alongside `compose.yaml` for Incus-specific settings; see
-  [Incus Override File](extras.md#the-incus-override-file).
-
-## Contributor / internal terms
-
-These appear in the codebase and architecture docs, not in everyday use. See the
-[Client Package](developer/client/index.md) for detail.
-
-- **Resource** - the unified interface over images, instances, networks,
-  profiles, and volumes.
-- **Ensure / two-phase** - resources are first configured in memory, then
-  realized on the server; `Ensure` always runs before start/stop/delete. See the
+- **Resource:** the common interface of images, instances, networks, profiles
+  and volumes.
+- **Ensure:** looks a resource up on the server, and creates it when asked to.
+  It runs before start, stop and delete. See the
   [Two-Phase Resource Pattern](developer/index.md#two-phase-resource-pattern).
-- **Stack** - the ordered collection of resources executed for an action.
-- **Priority** - numeric ordering (images before networks before instances, ...)
-  used instead of a dependency graph; see
-  [Resource Hierarchy](developer/index.md#resource-hierarchy).
-- **WorkerPool** - bounded concurrency for batched operations (the `--workers`
-  flag).
-- **Hook** - before/after interception around resource actions; see
+- **Priority:** orders the kinds of resources: images, then networks, volumes
+  and instances. The order between services comes from the `depends_on` graph.
+- **Stack:** in the code, the resources one action works on, in order. Not the
+  stack from above.
+- **WorkerPool:** runs resources of the same priority in parallel, as many as
+  `--workers` allows.
+- **Hook:** code that runs before or after an action on a resource. See
   [Hooks](developer/client/hooks.md).
-- **ETag** - Incus optimistic-concurrency token returned when fetching a
-  resource and passed back on updates.
+- **Operation:** a task Incus runs in the background, such as a start or a copy.
+  The client waits for it to finish.
+- **ETag:** a version token Incus returns with a resource. Sending it back with
+  an update prevents overwriting someone else's change.
 
-## See also
+## See Also
 
-- [Getting Started](getting-started/index.md)
-- [Compose Compatibility](compose-compatibility/index.md)
-- [Architecture](developer/index.md)
+- [Getting Started](getting-started/index.md) - install and run your first
+  project
+- [Behavioral Differences](compose-compatibility/differences.md) - what works
+  differently from `docker compose`
+- [Why Incus?](why-incus.md) - what Incus brings and which tasks `incus-compose`
+  fits

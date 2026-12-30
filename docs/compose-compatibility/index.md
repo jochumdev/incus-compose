@@ -1,119 +1,60 @@
 # Compose Compatibility
 
-incus-compose implements a subset of the Compose Specification. These pages list
-what works and what doesn't, one page per top-level compose key.
+incus-compose reads the same compose files as `docker compose` and uses the same
+loader for them, so merging, interpolation, `include` and `extends` work as you
+know them. It implements most of the
+[Compose Specification](https://github.com/compose-spec/compose-spec/blob/main/spec.md).
+These pages list what is supported:
 
-| Page                                          | Covers                                                                               |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [Services](services.md)                       | `image`, `command`, `entrypoint`, `user`, `labels`, `dns`, `sysctls`, `restart`, ... |
-| [Networks](networks.md)                       | external networks, DHCP ranges, static IPs, aliases, ACLs                            |
-| [Volumes](volumes.md)                         | named volumes, bind mounts, image volumes, prefetching                               |
-| [Secrets and configs](secrets-and-configs.md) | `secrets:`, `configs:`, overwriting image files                                      |
-| [Behavioral Differences](differences.md)      | where incus-compose does the same thing differently                                  |
+| Page                                          | Covers                                                                       |
+| --------------------------------------------- | ---------------------------------------------------------------------------- |
+| [Services](services.md)                       | `image`, `command`, `user`, `labels`, `dns`, `deploy`, `restart`, hooks, ... |
+| [Networks](networks.md)                       | drivers, external networks, addresses, aliases, ACLs                         |
+| [Volumes](volumes.md)                         | named volumes, bind mounts, external and image volumes                       |
+| [Secrets and configs](secrets-and-configs.md) | `secrets`, `configs`                                                         |
+| [Behavioral Differences](differences.md)      | what works a little differently                                              |
 
-Anything Incus offers beyond the Compose spec - `x-incus`, `x-incus-compose` and
-the `compose.incus.yaml` override file - lives in [Extras](../extras.md).
-
-## Projects
-
-```yaml
-x-incus:
-  limits.cpu: "4"
-  limits.memory: 2049MiB # +1 MiB
-  limits.virtual-machines: 0
-
-services:
-  web:
-    image: docker.io/nginx:alpine
-    deploy:
-      replicas: 4
-    x-incus:
-      limits.cpu: "1"
-      limits.memory: 512MiB
-```
-
-Any
-[Project option](https://linuxcontainers.org/incus/docs/main/reference/projects/)
-is accepted.
-
-The generic `restricted: "true"` flag, as distinct from scoping options like
-`restricted.cluster.groups`, additionally forbids low-level config keys
-outright - an instance-level `x-incus` block setting `raw.lxc`, `raw.idmap` or
-similar fails with `Use of low-level config "raw.lxc" ... is forbidden` in a
-project that has it set.
-
-### Project-level keys
-
-- `name` - Project name
-- Project isolation (Incus projects)
-- Profiles - Compose profiles
-
-## Not Supported (Yet)
-
-### External Secrets and Configs
-
-`secrets[].external` and `configs[].external` are not supported.
-
-In Docker Swarm, `external: true` means "this secret/config already exists:
-don't create it, just reference it by name." You'd pre-create it once (e.g.
-`docker secret create db_password ./password.txt`), and any number of
-stacks/services could then point at that same object, so rotating it means
-updating the one external secret rather than every compose file that uses it.
-
-incus-compose has no equivalent standalone "secret" or "config" resource in
-Incus to reference: it only knows how to read a `file`, inline `content`, or an
-`environment` variable and push the result into a container as a file. There's
-nothing in Incus for `external` to point _at_, so it's not a missing mapping to
-fill in later, it's a concept without a target. Use `file`, `content` (configs
-only), or `environment` instead.
-
-### Extended Features
-
-Not supported:
-
-- `extends` - Service extension
-- `deploy.endpoint_mode`, `deploy.rollback_config`, and
-  `deploy.resources.reservations`
-- `links` - Legacy linking (use networks)
-- `external_links` - Cross-project links
-
-## Unused Attribute Warnings
-
-When a Compose file uses schema-valid attributes incus-compose does not honor, a
-warning is printed to stderr on load:
-
-```text
-Warning: services.web.dns_opt: not used by incus-compose
-```
-
-The project still loads and runs; this is a warning, not an error. Warnings go
-to stderr, so `config --format=json` and other stdout output remain
-machine-readable. Attributes under `x-*` extensions are never reported.
+What Incus can do beyond the specification is in [Extras](../extras.md).
 
 ## Testing Compatibility
 
-To test if your compose file works:
+`config` tells you what incus-compose makes of your file, without touching a
+server:
 
 ```bash
-# Validate syntax
 incus-compose config --quiet
+```
 
-# Show what will be created
-incus-compose config
+Keys that incus-compose does not use are named in a warning, and the project
+runs without them:
 
-# Try starting
+```text
+WRN not used by incus-compose attribute=services.web.links
+```
+
+To create everything without starting it:
+
+```bash
 incus-compose up --no-start
-
-# Check what was created
 incus-compose list
 ```
 
+## Not Supported (Yet)
+
+- `links` and `external_links`. Use networks, services find each other by name
+- `network_mode` other than `none`
+- `secrets` and `configs` with `external: true`. Incus has nothing they could
+  refer to; use `file`, `content` or `environment`
+- `deploy.endpoint_mode`, `deploy.rollback_config` and
+  `deploy.resources.reservations`
+- `develop`
+- `driver_opts`
+
 ## Reporting Compatibility Issues
 
-If you find a compose feature that should work but doesn't, please report it
-with:
+Something that should work does not?
+[Open an issue](https://github.com/lxc/incus-compose/issues) with:
 
-1. Minimal `compose.yaml` that reproduces the issue
-2. Expected behavior (what docker-compose does)
-3. Actual behavior (what incus-compose does)
-4. Incus version: `incus version`
+1. a minimal `compose.yaml` that shows it
+2. what you expected, and what happened
+3. the output of `incus-compose version` and `incus version`

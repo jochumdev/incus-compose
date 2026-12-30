@@ -1,119 +1,59 @@
 # Behavioral Differences
 
+Your compose file works the same in most places. This page collects where
+incus-compose behaves a little differently, and why.
+
 ## Images
 
-**Registries:**
+Image names work as usual: `nginx:alpine` is `docker.io/library/nginx:alpine`,
+and `ghcr.io/myorg/app:v1` is taken as it is.
 
-Image names work just like Docker: a bare `nginx:alpine` resolves to
-`docker.io/library/nginx:alpine`, and an explicit registry prefix
-(`ghcr.io/...`) is honored as-is.
+### Other registries and mirrors
 
 `docker.io`, `ghcr.io`, `quay.io`, `mcr.microsoft.com`, `registry.gitlab.com`
-and `codeberg.org` need no setup. Any other registry has to be an Incus remote,
-and adding one of the six above overrides its built-in address — which is how
-you point at a pull-through cache:
+and `codeberg.org` need no setup. Any other registry has to be an Incus remote.
+A remote with one of the six names replaces its address, which is how you use a
+mirror:
 
 ```bash
 incus remote add --protocol oci registry.example.com https://registry.example.com
 incus remote add --protocol oci docker.io https://docker-mirror.example.com
 ```
 
-Pointing the built-in registries at your own mirror is also how a proxied or
-[air-gapped install](../air-gapped.md) works, without touching the compose file.
+See [Air-Gapped and Proxied Setups](../air-gapped.md) for more on mirrors.
 
-```yaml
-# Both work, identical to Docker Compose
-image: nginx:alpine # resolves to docker.io/library/nginx:alpine
-image: ghcr.io/myorg/app:v1 # explicit registry
-```
+### Registry logins
 
-**Global cache:**
-
-Like Docker, images are cached globally. An image pulled for one project is
-available to all projects. This avoids duplicate downloads.
-
-**Registry authentication:**
-
-Docker reads `~/.docker/config.json`. incus-compose asks the remote's
-credentials helper, which speaks the same protocol, so a
-`docker-credential-pass` or `docker-credential-secretservice` that already holds
-your logins is reused as-is:
+Logins come from the credentials helper of the Incus remote. It is the same kind
+of helper `docker` uses, so one that has your logins works right away:
 
 ```bash
-incus remote add --protocol oci registry.example.com https://registry.example.com \
+incus remote add --protocol oci ghcr.io https://ghcr.io \
   --credentials-helper docker-credential-pass
 ```
 
-The helper is asked once per registry per command, and the answer covers both
-reading the image's config and the pull incusd performs.
+A registry that needs no setup needs a remote for this too, as in the example.
 
-A login can sit in the remote's address instead
-(`https://user:token@registry.example.com`). That is simpler, but it keeps the
-password in `~/.config/incus/config.yml` as plaintext. Either way the pull
-itself carries the login to incusd inside the source URL, which incusd logs at
-debug level - the Incus image API has no field to put it anywhere else.
-
-A registry served by a built-in default has nowhere to hang a helper, so add it
-as a remote first, even when the address does not change:
-
-```bash
-incus remote add --protocol oci ghcr.io https://ghcr.io --credentials-helper docker-credential-pass
-```
+The login can also be part of the address,
+`https://user:token@registry.example.com`. It is then stored as plain text in
+`~/.config/incus/config.yml`. Either way Incus receives it as part of the image
+URL, and writes that to its log at debug level.
 
 _Since: v1.3.0_
 
-**Platform selection:**
+### Platforms
 
-`platform:` takes the same values as docker compose - `linux/amd64`,
-`linux/arm64`, `linux/arm/v7`. Unset, the image is pulled for the architecture
-of the server incus-compose is connected to.
+Without `platform:` you get the image for the architecture of the server. With
+it, the image is pulled for that platform. On a cluster this also decides which
+members can run the service.
 
-The cached copy is keyed by platform, so one cache holds every architecture of
-an image side by side:
-
-```
-docker.io/library/alpine:3.20/amd64   x86_64
-docker.io/library/alpine:3.20/arm64   aarch64
-```
-
-On a cluster, the architecture of the image is what decides which member runs
-the instance, so `platform:` is also how a service is placed on one.
-
-Two services cannot share one image reference at different platforms; give them
-separate references or one platform.
+Two services cannot use the same image name with different platforms.
 
 ## Port Publishing
 
-**Docker Compose:**
-
-```yaml
-ports:
-  - "8080:80" # iptables NAT rule
-```
-
-**incus-compose:**
-
-```yaml
-ports:
-  - "8080:80" # Incus proxy device
-```
-
-```mermaid
-flowchart LR
-    HOST[host port 8080] --> D{"x-incus-compose.nat?"}
-    D -->|"false, the default"| PX["Incus proxy device<br/>a userspace Go process<br/>per forwarded connection"]
-    D -->|true| NAT["nftables DNAT rule<br/>kernel mode"]
-    PX --> C[container port 80]
-    NAT --> C
-
-    LO["127.0.0.1 on the host"] --> PX
-    LO -.->|"not reachable"| NAT
-```
-
-Both work the same from outside. By default incus-compose uses userspace proxy
-devices (a Go process per forwarded connection). For high-throughput services
-you can opt in to kernel-mode NAT via a service extension, which installs
-nftables DNAT rules instead:
+Published ports are Incus proxy devices: a process on the host forwards each
+connection. For services with a lot of traffic you can use NAT in the kernel
+instead:
 
 ```yaml
 services:
@@ -124,93 +64,57 @@ services:
         target: "80"
         x-incus-compose:
           nat: true
-    networks:
-      - frontend
 ```
 
-> **Warning:** with `nat: true`, published ports are not reachable via
-> `localhost`/`127.0.0.1` on the host running incus-compose. The nftables DNAT
-> rules only masquerade traffic for the hairpin case (an instance reaching
-> itself via its own forwarded address); host-loopback traffic keeps its
-> `127.0.0.1` source address, which is dropped or fails to route back. Use the
-> host's real (LAN/bridge) address to reach the port, or stick with the default
-> userspace proxy if you need `localhost` access to work.
+```mermaid
+flowchart LR
+    HOST[host port 8080] --> D{"x-incus-compose.nat?"}
+    D -->|"false, the default"| PX["Incus proxy device<br/>a process on the host"]
+    D -->|true| NAT["nftables rule<br/>in the kernel"]
+    PX --> C[container port 80]
+    NAT --> C
+
+    LO["127.0.0.1 on the host"] --> PX
+    LO -.->|"not reachable"| NAT
+```
+
+> **Warning:** With `nat: true` the port does not answer on `127.0.0.1` of the
+> host. Use another address of the host, or stay with the default.
+
+A NAT port listens on IPv4 and IPv6, or only on `host_ip` when you set one:
+`0.0.0.0` for IPv4 only, `"::"` for IPv6 only. IPv6 is left out when the network
+of the service cannot do IPv6 NAT: OVN, macvlan and physical networks, routed
+ones without a static IPv6 address, and bridges with `ipv6.address: none`.
 
 _Since: v1.1.0_
 
-A NAT port with no `host_ip` listens on both `0.0.0.0` and `[::]`, as two proxy
-devices, and `port` prints the IPv4 one. With a `host_ip` it listens on that
-address alone, so `host_ip: 0.0.0.0` keeps a port on IPv4. The IPv6 device is
-also left out when none of the service's NICs can carry IPv6 NAT. A bridged NIC
-can, unless it sets `ipv6.address: none`; a routed one needs a static IPv6
-address; macvlan, physical and OVN NICs cannot. Nor is it added when a device
-under `x-incus-compose.devices` overrides the IPv4 one.
-
-To publish on IPv6 only:
-
-```yaml
-ports:
-  - published: "8081"
-    target: "80"
-    host_ip: "::" # IPv6 only
-    x-incus-compose:
-      nat: true
-```
-
 ### Ephemeral host ports
 
-A port with no host side (`"8888"`, `"3000-3005"`, `target:` alone) is published
-on a free host port in 32768-60999, as Docker does; one with a host range for a
-single container port (`"8000-8010:80"`) gets a free port of that range. `port`
-prints which one.
+For a port without a host side, such as `"8888"`, a free port between 32768 and
+60999 is picked. For a range like `"8000-8010:80"` it is one from the range.
+[`port`](../cli-reference/inspect.md#port) tells you which.
 
-Incus cannot pick the port itself, so incus-compose picks it when it creates the
-instance, skipping the ports of every proxy device the certificate can see. The
-port is kept on the instance's proxy device: re-running `up` leaves it alone. A
-recreated instance has its port picked again; it usually gets the same one back,
-but not always. A host process outside Incus holding the port is not seen until
-the instance starts; the start then moves the device to another free port, with
-a warning naming both. With `nat: true` the clash goes unnoticed, as the DNAT
-rule shadows the host process. The IPv4 and IPv6 devices of a NAT port listen on
-the same number.
+The instance keeps its port until it is recreated. Then it usually gets the same
+one, but not always.
+
+If another program on the host already uses the port, the instance moves to a
+free one when it starts, with a warning. With `nat: true` this is not noticed,
+and the port goes to the instance.
 
 ## Network Naming
 
-**Docker Compose:**
-
-```
-{project}_{network}  # e.g., myapp_frontend
-```
-
-**incus-compose:**
-
-```
-{project}-{network}  # e.g., myapp-frontend (if ≤13 chars)
-ic-{hash}            # e.g., ic-a1b2c3d4e5 (if >13 chars)
-```
-
-Network names are limited to 13 chars for dhclient compatibility.
+Networks are named `{project}-{network}`, for example `myapp-frontend`, as long
+as that has at most 13 characters. Longer names become `ic-{hash}`. This is a
+limit of network interfaces. `incus-compose list` shows both names.
 
 ## Volume Permissions
 
-**Docker Compose:**
+A volume belongs to the user of the image, taken from `oci.uid` and `oci.gid`.
+So a service that does not run as root can write to its volumes without a
+`chown`.
 
-- Volumes owned by root by default
-- Manual chown often needed
-
-**incus-compose:**
-
-- Volumes automatically shifted to match container's UID/GID
-- Reads `oci.uid` and `oci.gid` from image
-- Files appear with correct ownership inside container
-
-**Disabling shifting (`security.shifted: "false"`):**
-
-Shifting maps host files to the container's UID/GID so they appear correctly
-owned. Set `security.shifted: "false"` via `x-incus` to turn it off, e.g. for a
-read-only bind mount you don't want re-owned. Without shifting, the host file
-keeps its raw host UID/GID inside the container, which for an unprivileged
-container outside the idmap range shows up as `nobody` (65534):
+For bind mounts this means that files on the host appear as files of that user.
+Turn it off with `security.shifted`:
 
 ```yaml
 services:
@@ -224,115 +128,56 @@ services:
           security.shifted: "false"
 ```
 
-```console
-$ ls -ln /usr/share/nginx/html/index.html
--rw-r--r-- 1 65534 65534 18 ... index.html
-```
-
-For a bind mount this must be set inline on the volume entry (see
-[x-incus Volume Extensions](../extras.md#volumes)).
+The files then keep the owner they have on the host, which usually shows as
+`nobody` (65534) in the container.
 
 ## External Volumes
 
-**Docker Compose:** an external volume must already exist. Compose will never
-create it, and never removes it (not even with `down --volumes` / equivalent),
-since it doesn't own the volume's lifecycle.
+As with `docker compose`, an external volume has to exist and is never removed
+by `down --volumes`. Two things are different:
 
-**incus-compose:** the same - an external volume must already exist, is used
-under its own name (or `name:`), and is never removed by `down --volumes`. Two
-things differ:
-
-- The volume has to live in the project's own Incus project. A volume in another
-  Incus project, such as `default`, is not found.
-- `incus-compose down --project` deletes the whole Incus project, and an
-  external volume inside it goes with it. Docker has no equivalent of removing
-  the project.
+- It has to be in the Incus project of the compose project.
+- `incus-compose down --project` deletes that Incus project, and the volume with
+  it.
 
 See [External Volumes](volumes.md#external-volumes).
 
 ## Instance Naming
 
-Instances are named `{service}-{index}` where index starts at 1:
-
-```yaml
-services:
-  web:
-    image: docker.io/nginx:alpine
-    deploy:
-      replicas: 3
-```
-
-Creates instances: `web-1`, `web-2`, `web-3`
-
-You can also override replicas via CLI:
-
-```bash
-incus-compose up --scale web=5
-```
-
-`--scale` applies only to that invocation. Like `docker compose up`, a plain
-`up` reconciles each service back to `deploy.replicas` in both directions: it
-recreates instances removed by an earlier `--scale` and tears down extras added
-by one. Use `--scale` (or edit `deploy.replicas`) to change the persistent
-count.
+Instances are named `{service}-{index}`: `web-1`, `web-2`, `web-3`. The project
+is not part of the name, since each has an Incus project of its own.
+`container_name` replaces the name, and gets the index appended when there is
+more than one replica.
 
 ## DNS Resolution
 
-After `up`, both the **service name** and the **instance name** resolve inside
-containers:
+Services find each other by name, as usual. The name of an instance works too:
 
-```
-database    → round-robins across all database instances (A/AAAA records)
-database-1  → specific instance (registered by Incus dnsmasq)
-```
+| Name         | Answer                                        |
+| ------------ | --------------------------------------------- |
+| `database`   | the addresses of all instances of the service |
+| `database-1` | the address of this instance                  |
 
-This matches Docker Compose behavior. No configuration is required: records are
-written automatically to the project bridge network's `raw.dnsmasq` (for bridge
-networks) or answered dynamically by `ic-dns` (for OVN networks), and updated
-whenever the scale changes. Pass `--no-dns` (or
-`x-incus-compose.dns.disabled: true`) to opt out.
+The answers come from the sidecar [ic-dns](../dns.md). On bridge networks
+incus-compose also writes the names into the network's own DNS server
+(`raw.dnsmasq`), so they resolve there with `--no-dns` too.
 
-A service can also register extra DNS names for itself via `aliases`; see
-[Network Aliases](networks.md#network-aliases).
+> Setting `raw.dnsmasq` turns off AppArmor for the DNS server of that network,
+> not for your containers. It still runs as an unprivileged user.
 
-**Note:** Setting `raw.dnsmasq` on the bridge disables AppArmor for the dnsmasq
-process (not for containers). dnsmasq still runs as an unprivileged user.
+More names for a service come from [`aliases`](networks.md#network-aliases).
 
 ## Environment Variables
 
-**Docker Compose:**
-
-```bash
-export MY_VAR=value
-docker-compose up  # MY_VAR available
-```
-
-**incus-compose:**
-
-```bash
-export MY_VAR=value
-incus-compose up  # MY_VAR NOT available (security)
-```
-
-Use `.env` files or `--os-env` flag for docker-compose compatibility.
+`${VAR}` in a compose file is taken from the `.env` file, not from your shell.
+`incus-compose -E` adds the shell's variables. See
+[Environment Variables](../environment-variables.md#variables-in-your-compose-file).
 
 ## Config Output
 
-`config --format=yaml` is byte-identical to `docker compose config`.
-`config --format=json` deliberately is not.
-
-Docker renders JSON straight from the compose model, and compose-go tags every
-extension field `json:"-"` - so `docker compose config --format json` silently
-drops every `x-` block. incus-compose renders JSON through the YAML
-representation instead, which keeps them:
-
-```yaml
-services:
-  web:
-    image: docker.io/nginx:alpine
-    x-incus:
-      limits.cpu: "2"
-```
+`config` prints the same YAML as `docker compose config`. `config --format json`
+keeps the `x-` blocks, since `x-incus` and `x-incus-compose` carry most of what
+a script would look for:
 
 ```json
 {
@@ -345,17 +190,7 @@ services:
 }
 ```
 
-Since `x-incus` and `x-incus-compose` carry most of what makes a compose file
-Incus-specific, dropping them would make the JSON output useless for scripting.
-
-Two consequences of rendering through YAML:
-
-- Fields Docker emits as explicit nulls - `command`, `entrypoint`, and a
-  network's empty `ipam` - are omitted here rather than written as `null`/`{}`.
-- Object keys are sorted alphabetically rather than following the compose-spec
-  field order. JSON objects are unordered, so this only matters if you diff the
-  raw text.
-
-Parse the JSON rather than diffing it against `docker compose` output.
+Two more details differ in the JSON: empty fields such as `command` are left out
+instead of `null`, and keys are sorted by name.
 
 _Since: v1.2.0_

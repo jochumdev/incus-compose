@@ -1,119 +1,85 @@
 # Errors
 
-The client package uses a sentinel-based error system with automatic context
-enrichment.
-
-## Automatic Resource Context
-
-All errors returned from resource operations are automatically enriched with
-resource context via the `hookAfter` mechanism:
+Errors in the client package are sentinels with context added to them, so a
+caller can check what happened and a user can read where.
 
 ```go
-// This happens automatically for every resource operation
-err := client.RunAction(instance, client.ActionEnsure, client.OptionCreate())
-// If err != nil, it includes: "... : Instance(myapp-web)"
-```
-
-**How it works:**
-
-1. Any error returned from a resource operation passes through `hookAfter`
-2. If the error is already a `*client.Error`, it gets `.WithResource(r)` added
-3. If the error is any other type, it gets wrapped:
-   `ErrUnknown.WithResource(r).Wrap(err)`
-
-This means you never need to manually add resource context to errors - the
-client does it automatically.
-
-## Sentinel Errors
-
-Errors are sentinel-based, allowing reliable error checking with `errors.Is()`:
-
-```go
-err := client.RunAction(instance, client.ActionEnsure)
+err := client.RunAction(ctx, web, client.ActionEnsure)
 if errors.Is(err, client.ErrNotFound) {
-    // Handle not found
-}
-if errors.Is(err, client.ErrOperation) {
-    // Handle operation failure
+    // not there
 }
 ```
 
-### Available Sentinels
+## The Resource Is Added For You
 
-| Error                     | Description                                                                                                      |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `ErrNotFound`             | Resource was not found                                                                                           |
-| `ErrNotEnsured`           | Operation requires resource to be ensured first                                                                  |
-| `ErrOperation`            | Error within an Incus operation                                                                                  |
-| `ErrCreate`               | Resource creation failed                                                                                         |
-| `ErrDelete`               | Resource deletion failed                                                                                         |
-| `ErrAborted`              | Operation aborted (e.g., by hook)                                                                                |
-| `ErrConnectionFailed`     | Connection attempt failed                                                                                        |
-| `ErrDisconnected`         | Client is not connected                                                                                          |
-| `ErrServerNotListening`   | `core.https_address` is not set on the server, and an image cache project is                                     |
-| `ErrRestricted`           | A project-restricted certificate was asked to create, edit or delete a project, or to mint a sidecar trust token |
-| `ErrRunning`              | Resource is already running                                                                                      |
-| `ErrNotRunning`           | Resource is not running                                                                                          |
-| `ErrUnsupportedAction`    | Resource does not support the action                                                                             |
-| `ErrUnknownResource`      | Unknown resource kind                                                                                            |
-| `ErrUnknownConfig`        | Unknown config for resource                                                                                      |
-| `ErrInvalidFormat`        | Invalid format or syntax                                                                                         |
-| `ErrImageSource`          | Image source error                                                                                               |
-| `ErrImageRequired`        | Instance requires an image                                                                                       |
-| `ErrDeviceConflict`       | Device name conflict                                                                                             |
-| `ErrVolumeMismatch`       | Volume configuration mismatch                                                                                    |
-| `ErrBadDeviceConfig`      | Bad device configuration                                                                                         |
-| `ErrDependencyNotEnsured` | Dependency not ensured                                                                                           |
-| `ErrNilPointer`           | Nil pointer encountered                                                                                          |
-| `ErrUnknown`              | Unknown error (wraps non-Error types)                                                                            |
+Every action ends in the after hook of the client, and that one names the
+resource: a `*client.Error` gets `.WithResource(r)`, anything else becomes
+`ErrUnknown.WithResource(r).Wrap(err)`. So code inside a resource does not add
+it.
 
-## Error Methods
+## Sentinels
 
-The `*Error` type supports the standard Go error interface methods:
+| Error                                  | Meaning                                                                             |
+| -------------------------------------- | ----------------------------------------------------------------------------------- |
+| `ErrNotFound`                          | The resource does not exist                                                         |
+| `ErrNotEnsured`                        | The action needs an ensured resource                                                |
+| `ErrDependencyNotEnsured`              | A resource this one needs is not ensured                                            |
+| `ErrRunning`, `ErrNotRunning`          | Already running, or not running                                                     |
+| `ErrPaused`, `ErrNotPaused`            | Already paused, or not paused                                                       |
+| `ErrCreate`, `ErrDelete`               | Creating or deleting failed                                                         |
+| `ErrOperation`                         | An Incus operation failed                                                           |
+| `ErrAborted`                           | A hook stopped the action                                                           |
+| `ErrUnsupportedAction`                 | The resource does not have this action                                              |
+| `ErrUnknownResource`                   | Unknown kind of resource                                                            |
+| `ErrUnknownConfig`                     | The config does not belong to this kind                                             |
+| `ErrInvalidFormat`                     | A value that cannot be parsed                                                       |
+| `ErrNilPointer`                        | Something required was nil                                                          |
+| `ErrUnknown`                           | Wraps any error that is not a `*client.Error`                                       |
+| **Connection**                         |                                                                                     |
+| `ErrDisconnected`                      | The client is not connected                                                         |
+| `ErrConnectionFailed`                  | Connecting failed                                                                   |
+| `ErrServerNotListening`                | `core.https_address` is not set, and the image cache needs it                       |
+| `ErrServerTooOld`                      | Incus is older than the supported versions                                          |
+| `ErrRestricted`                        | A restricted certificate was asked to change a project or to create a sidecar token |
+| **Images**                             |                                                                                     |
+| `ErrImageRequired`                     | The instance has no image                                                           |
+| `ErrImageSource`                       | The source of the image cannot be used                                              |
+| `ErrNoPlatform`                        | The image does not exist for this architecture                                      |
+| `ErrPlatformConflict`                  | Two services want the same image for two architectures                              |
+| `ErrNoSuchUser`                        | The image does not have this user or group                                          |
+| **Devices, volumes, networks**         |                                                                                     |
+| `ErrDeviceConflict`                    | Two devices with the same name                                                      |
+| `ErrBadDeviceConfig`                   | A device config that cannot work                                                    |
+| `ErrVolumeMismatch`                    | The volume was created for another UID or GID                                       |
+| `ErrVolumeInUse`                       | An instance still uses the volume                                                   |
+| `ErrNotExternal`                       | The network is not external                                                         |
+| `ErrACLInternalNetwork`                | An ACL rule points at an internal network                                           |
+| **Backups**                            |                                                                                     |
+| `ErrBackupFailed`, `ErrBackupNotFound` | A backup failed, or does not exist                                                  |
+| `ErrRestoreFailed`                     | A restore failed                                                                    |
+
+`errors.As` gives you the `*client.Error`, `errors.Unwrap` the error it wraps.
+
+Some of these are warnings: `Severity()` returns `slog.LevelWarn` for the
+running, paused and not-ensured ones. `c.IgnoreError(action, err)` drops one for
+the rest of the session, which is how `down` accepts what is already gone.
+
+## Adding Context
+
+Each `With...` method returns a new error with the same sentinel, so `errors.Is`
+keeps working:
 
 ```go
-// errors.Is() - check sentinel identity
-if errors.Is(err, client.ErrNotFound) { ... }
-
-// errors.As() - extract the *Error with full context
-var clientErr *client.Error
-if errors.As(err, &clientErr) {
-    fmt.Println(clientErr.Error()) // Full message with context
-}
-
-// errors.Unwrap() - get the wrapped underlying error
-underlying := errors.Unwrap(err)
-```
-
-## Creating Contextual Errors
-
-Within the client package, errors are created with context using method
-chaining:
-
-```go
-// Add resource context (usually automatic via hookAfter)
-return ErrNotFound.WithResource(r)
-
-// Add kind and name
 return ErrNotFound.WithKindName(KindInstance, "web")
-
-// Add action context
 return ErrOperation.WithAction(ActionEnsure)
-
-// Add text context
 return ErrInvalidFormat.WithText("expected host:port")
-
-// Wrap another error
-return ErrOperation.Wrap(incusErr)
-
-// Combine them
-return ErrCreate.WithResource(r).Wrap(incusErr)
+return ErrOperation.WithText("stopping instance").Wrap(incusErr)
 ```
 
-Each `With*` method returns a new `*Error` preserving the sentinel identity, so
-`errors.Is()` continues to work correctly.
+> **Only wrap a real error.** `Wrap(nil)` is an error without a cause, not
+> `nil`. Wrapping without checking turns a success into a failure.
 
-`Wrap(nil)` returns a non-nil `*Error` (a sentinel with no cause), so only wrap
-a real error: wrapping unconditionally turns a success path into a spurious
-failure (common in after hooks, see
-[Hooks](hooks.md#attribute-failures-in-complex-hooks)).
+## See Also
+
+- [Hooks](hooks.md) - where the resource is added
+- [iclient - Errors](../iclient.md#errors) - the sentinels one layer below

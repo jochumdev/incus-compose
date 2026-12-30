@@ -1,120 +1,119 @@
 # Client
 
-High-level Incus API wrapper with resource management and parallel execution.
+`client/` is the layer between the compose translation in `project/` and Incus.
+It turns instances, networks, volumes, images and profiles into resources with
+one interface, and runs actions on many of them in parallel.
 
-## Overview
-
-This package provides a compose-spec friendly interface for managing Incus
-resources: instances, networks, volumes, profiles, and images.
-
-## Documentation
-
-- [Errors](errors.md) - Sentinel errors and automatic context enrichment
-- [Hooks](hooks.md) - Hook system details
-- [Image](image.md) - Image resource
-- [Instance](instance.md) - Instance resource
-- [Storage Volume](storage_volume.md) - SFTP access and the VolumeLock advisory
-  lock
-- [Locking](locking.md) - Advisory locking architecture across global
-  infrastructure and resources
-
-See also [Architecture Overview](../index.md).
+| Page                                | About                                                   |
+| ----------------------------------- | ------------------------------------------------------- |
+| [Errors](errors.md)                 | Sentinel errors, and the context added to them          |
+| [Hooks](hooks.md)                   | Code that runs before and after every action            |
+| [Image](image.md)                   | Pulling, building, and the image cache                  |
+| [Instance](instance.md)             | Devices, UID/GID, and how an instance is created        |
+| [Storage Volume](storage_volume.md) | SFTP access, filling a volume, and the lock built on it |
+| [Locking](locking.md)               | Locks between several incus-compose runs on one server  |
 
 ## Core Types
 
 ### GlobalClient
 
-Entry point for Incus operations. Manages connection and projects:
+One per process. It holds the connection and hands out project clients:
 
 ```go
-gc, _ := client.New(ctx, client.ClientLogger(logger))
-gc.Connect()
+gc := client.New(ctx, client.ClientLogger(logger))
+err := gc.Connect()
 
-project, _ := gc.EnsureProject("myapp", true)
+c, err := gc.EnsureProject("myapp", client.EnsureProjectWithCreate())
 ```
+
+Without `EnsureProjectWithCreate`, a missing project is `ErrNotFound`.
+
+For a command that only looks, call `gc.SetReadOnly()` before `Connect`. An
+`Ensure` without `OptionCreate` then fetches and changes nothing.
 
 ### Client
 
-Project-scoped client returned by `EnsureProject`. All resource operations
-happen through this:
+One per project. It creates resources and remembers them:
 
 ```go
-profile, _ := project.Resource(client.KindProfile, "default", config)
-image, _ := project.Resource(client.KindImage, "nginx:alpine", config)
-instance, _ := project.Resource(client.KindInstance, "web", config)
+image, err := c.Resource(client.KindImage, "nginx:alpine", &client.ImageConfig{})
+web, err := c.Resource(client.KindInstance, "web", &client.InstanceConfig{Image: "nginx:alpine"})
 ```
 
-### Resource
+Nothing happens on the server yet. Asking twice for the same Incus name returns
+the same object. With a `nil` config, `Resource` only looks up what is there.
 
-All resources implement the `Resource` interface:
+### Resource
 
 ```go
 type Resource interface {
     Kind() Kind
-    Name() string
-    IncusName() string
+    Name() string      // as in the compose file
+    IncusName() string // sanitized
     Priority() int
     IsEnsured() bool
+    Created() bool     // created by the last Ensure, not found
 }
 ```
 
-Resources also implement action interfaces as needed:
+What a resource can do is a separate interface per action:
 
-- `EnsureAble` - can be created/fetched
-- `DeleteAble` - can be deleted
-- `StartAble` - can be started (Network, StorageVolume, Instance)
-- `StopAble` - can be stopped (Instance only)
-- `PauseAble` / `UnpauseAble` - can be frozen and thawed (Instance only)
+| Interface                   | Implemented by                   |
+| --------------------------- | -------------------------------- |
+| `EnsureAble`, `DeleteAble`  | Every resource                   |
+| `StartAble`                 | Instance, Network, StorageVolume |
+| `StopAble`                  | Instance                         |
+| `PauseAble`, `UnpauseAble`  | Instance                         |
+| `BackupAble`, `RestoreAble` | StorageVolume                    |
 
-## Actions and Options
-
-Use `RunAction` to execute operations:
+## Actions
 
 ```go
-// Create if not exists
-client.RunAction(resource, client.ActionEnsure, client.OptionCreate())
-
-// Force delete
-client.RunAction(resource, client.ActionDelete, client.OptionForce())
-
-// Start/stop instances
-client.RunAction(instance, client.ActionStart)
-client.RunAction(instance, client.ActionStop, client.OptionForce())
+err := client.RunAction(ctx, web, client.ActionEnsure, client.OptionCreate())
+err = client.RunAction(ctx, web, client.ActionStart)
+err = client.RunAction(ctx, web, client.ActionStop, client.OptionForce())
+err = client.RunAction(ctx, web, client.ActionDelete)
 ```
+
+`ActionEnsure` fetches the resource. It creates a missing one only with
+`OptionCreate()`, and is `ErrNotFound` otherwise. An action the resource does
+not have is `ErrUnsupportedAction`.
 
 ## Stack
 
-Batch operations with priority ordering:
+A stack runs one action on many resources:
 
 ```go
-stack := client.NewStack(project, client.StackWorkers(4))
-stack.Add(profile, image, network, instance)
+stack := client.NewStack(c, client.StackWorkers(4))
+stack.Add(profile, image, network, web)
 
-// Ensure all in priority order (ascending: low to high)
-err := stack.Run(client.ActionEnsure, client.OptionCreate())
-
-// ForAction automatically determines sort order based on action
-// ActionStop and ActionDelete use descending order (high to low)
-err = stack.ForAction(client.ActionStop).Run(client.ActionStop)
-err = stack.ForAction(client.ActionDelete).Run(client.ActionDelete, client.OptionForce())
-
-// Manual sort order override (if needed)
-stack = client.NewStack(project, client.StackSortDescending())
-stack.Add(instance, network, image, profile)
-err = stack.Run(client.ActionDelete, client.OptionForce())
+err := stack.Run(ctx, client.ActionEnsure, client.OptionCreate())
+err = stack.ForAction(client.ActionStart).Run(ctx, client.ActionStart)
 ```
 
-**Sort Order**:
+`ForAction` returns a new stack with only the resources that have the action.
+Without it, `Run` reports `ErrUnsupportedAction` for the others.
 
-- `ForAction()` automatically determines order: `ActionEnsure`/`ActionStart` use
-  ascending, `ActionStop`/`ActionDelete` use descending
-- `StackSortDescending()` option explicitly sets descending order for
-  `NewStack()`
-- Unknown actions in `ForAction()` preserve the stack's existing sort order
+To stop or delete, the order has to be the other way round. `ForAction` does not
+do that for you:
 
-## Resource Kinds
+```go
+down := client.NewStack(c, client.StackWorkers(4), client.StackSortDescending())
+down.Add(profile, image, network, web)
 
-| Kind          | Priority | Config Type           |
+err := down.ForAction(client.ActionStop).Run(ctx, client.ActionStop)
+err = down.ForAction(client.ActionDelete).Run(ctx, client.ActionDelete)
+```
+
+`Run` collects the errors of all resources. With `StackFailFast()` it stops at
+the first group that failed.
+
+## Priorities
+
+Resources with the same priority run in parallel on a WorkerPool, and one group
+finishes before the next one starts:
+
+| Kind          | Priority | Config                |
 | ------------- | -------- | --------------------- |
 | Profile       | 512      | `ProfileConfig`       |
 | Image         | 1024     | `ImageConfig`         |
@@ -122,21 +121,25 @@ err = stack.Run(client.ActionDelete, client.OptionForce())
 | StorageVolume | 4096     | `StorageVolumeConfig` |
 | Instance      | 8192     | `InstanceConfig`      |
 
-Lower priority runs first on ensure, last on delete. `ForAction()` picks the
-direction:
+`InstanceConfig.Priority` overrides it for one instance, which is how the
+sidecars start before the services. Services start in parallel and wait for each
+other through `InstanceConfig.Dependencies`.
 
 ```mermaid
 flowchart LR
-    subgraph asc["ensure / start - ascending"]
+    subgraph asc["ensure, start: ascending"]
         direction LR
         A1["Profile<br/>512"] --> A2["Image<br/>1024"] --> A3["Network<br/>2048"] --> A4["StorageVolume<br/>4096"] --> A5["Instance<br/>8192"]
     end
 
-    subgraph desc["stop / delete - descending"]
+    subgraph desc["stop, delete: descending"]
         direction LR
         D1["Instance<br/>8192"] --> D2["StorageVolume<br/>4096"] --> D3["Network<br/>2048"] --> D4["Image<br/>1024"] --> D5["Profile<br/>512"]
     end
 ```
 
-Resources of the same priority run in parallel through the WorkerPool; the
-priority groups themselves run one after another.
+## See Also
+
+- [Architecture](../index.md) - where the client fits
+- [iclient](../iclient.md) - the Incus client underneath
+- [Progress](../progress.md) - what an action reports while it runs

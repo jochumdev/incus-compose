@@ -1,8 +1,8 @@
 # Installing on Windows
 
-Incus itself is a Linux daemon - it does not run on Windows. On Windows you run
-the `incus` client and `incus-compose` as **clients** that drive a remote Incus
-server over HTTPS. No Docker and no WSL required.
+Incus runs on Linux. On Windows you use the `incus` client and `incus-compose`
+with an Incus server on another machine, over HTTPS. You need neither Docker nor
+WSL.
 
 ```mermaid
 flowchart LR
@@ -19,82 +19,62 @@ flowchart LR
     BIN -.->|"not available from here: builds,<br/>and bind mounts unless seeded"| INST
 ```
 
-_Since 1.0.0: Windows has been tested with version 1.0.0, MacOS by the lack of
-one not yet_
+_Since: v1.0.0_. macOS works the same way, but is not tested as much.
 
 ## Prerequisites
 
-- Windows 10/11, `x86_64` or `arm64`.
-- A reachable Incus server (Linux) with `core.https_address` set. This is
-  required even beyond remote access - see
-  [Getting Started - Incus must listen on the network](index.md#incus-must-listen-on-the-network-required).
-- Admin access to that server to trust your client certificate.
+- Windows 10 or 11, `x86_64` or `arm64`
+- An Incus server that
+  [listens on the network](index.md#incus-must-listen-on-the-network-required),
+  and someone who can create a trust token on it
 
-## 1. Create a bin directory and add it to your PATH
+## 1. Create a directory for the programs
 
-Create `%LOCALAPPDATA%\bin` and add it to your user `PATH` (Settings -> "Edit
-environment variables for your account" -> `Path` -> New). Open a **new**
-terminal afterwards so the change takes effect.
+Create `%LOCALAPPDATA%\bin` and add it to your user `PATH`: Settings -> "Edit
+environment variables for your account" -> `Path` -> New. Then open a **new**
+terminal.
 
 ![environment.png](../assets/6qk9CMLDg/environment.png)
 
 ## 2. Install the incus client
 
-Download `bin.windows.incus.{x86_64|arm64}.exe` from the Incus
-[Releases](https://github.com/lxc/incus/releases) page into `%LOCALAPPDATA%\bin`
+Download `bin.windows.incus.x86_64.exe` or `bin.windows.incus.arm64.exe` from
+the Incus [Releases](https://github.com/lxc/incus/releases) into that directory
 and rename it to `incus.exe`.
 
 ## 3. Install incus-compose
 
-Download `incus-compose_1.0.0_windows_{amd64|arm64}.tar.gz` from the
-incus-compose [Releases](https://github.com/lxc/incus-compose/releases) page,
-extract it, and copy `incus-compose.exe` into `%LOCALAPPDATA%\bin`.
+Download the `windows` archive for `amd64` or `arm64` from the incus-compose
+[Releases](https://github.com/lxc/incus-compose/releases), and copy
+`incus-compose.exe` from it into the same directory.
 
 ![binaries.png](../assets/6qk9CMLDg/binaries.png)
 
-Verify both are on your PATH in a new PowerShell terminal:
+Check both:
 
 ```powershell
 incus version
 incus-compose version
 ```
 
-## 4. Generate a client certificate
+## 4. Connect to the server
 
-Make sure your clock is correct (TLS verification fails on a skewed clock), then
-generate a client certificate:
-
-```powershell
-incus remote generate-certificate
-```
-
-## 5. Generate a token on the server and use it
-
-On the server:
+On the server, create a token:
 
 ```bash
 incus config trust add <clientname>
 ```
 
-On the client:
+On Windows, use it to add the server, and make it the default:
 
 ```powershell
+incus remote generate-certificate
 incus remote add <servername> <serverip>
-```
-
-## 6. Make it the default and test it
-
-Make it your default remote:
-
-```powershell
 incus remote switch <servername>
-```
-
-Test the connection:
-
-```powershell
 incus list --all-projects
 ```
+
+If this fails with a certificate error, check the clock of your PC.
 
 ![token-auth.png](../assets/6qk9CMLDg/token-auth.png)
 
@@ -104,20 +84,15 @@ incus list --all-projects
 ![immich-exec.png](../assets/6qk9CMLDg/immich-exec.png)
 ![immich-down.png](../assets/6qk9CMLDg/immich-down.png)
 
-## Notes and limitations
+## What is different on Windows
 
-- **Remote-only.** The Incus server is never this machine, so a plain
-  pass-through bind mount is refused - incusd would look for the source path on
-  the Linux server, where it isn't. Add
-  [`x-incus-compose.seed: true`](../extras.md#volume-seeding) to the volume
-  entry and the files are copied across instead, which works from here and is
-  what the option exists for. A named volume is the other answer, for data that
-  lives on the server anyway. Health checks work automatically over HTTPS. See
-  [Local vs Remote Incus](index.md#local-vs-remote-incus).
-- **Builds** need a local `podman` or `docker` which are not available on
-  Windows.
+- **Bind mounts** are copied to the server with
+  [`seed`](../extras.md#volume-seeding), since it cannot see your files. For
+  data that stays on the server, use a named volume.
+- **Building images** is not available. Build elsewhere and use the image from a
+  registry.
 
-Have fun with incus and incus-compose on Windows!
+Have fun with Incus and incus-compose on Windows!
 
 ## See Also
 

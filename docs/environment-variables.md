@@ -1,36 +1,32 @@
 # Environment Variables
 
-incus-compose handles environment variables differently than docker-compose for
-security and reproducibility reasons.
+Two different things are called that: the variables your compose file uses, and
+the ones that configure `incus-compose` itself.
 
-## How It Works
+## Variables in your compose file
 
-### Default Behavior
-
-By default, incus-compose loads environment variables from:
-
-1. `.env` file in the compose file's directory, or
-2. the files specified with `--env-file`, which replace the default `.env` (same
-   as docker compose: the `.env` file is then not read at all)
-
-These `.env` files **can reference OS environment variables** for interpolation:
+`${VAR}` in a compose file comes from the `.env` file next to it, or from the
+files you name with `--env-file`, which then replace `.env`.
 
 ```env
 # .env
-DB_PASSWORD=secret123
-HOME_DIR=${HOME}
-CURRENT_USER=${USER}
+API_KEY=your-api-key
+DEPLOYED_BY=${USER}
 ```
 
-Only variables explicitly defined in `.env` files are passed to your compose
-project. Your shell's environment (like `PATH`, `EDITOR`, etc.) is **not**
-automatically included.
+```yaml
+# compose.yaml
+services:
+  app:
+    image: docker.io/example/app:latest
+    environment:
+      API_KEY: ${API_KEY}
+      DEPLOYED_BY: ${DEPLOYED_BY}
+```
 
-Values are not treated literally: a `$` inside a value is itself interpolated
-(`PASSWORD=abc$def` becomes `abc`, since `$def` resolves to nothing), and a
-single-quoted value has no way to represent a literal `'`. Only double-quoting
-with backslash-escaping (`\\`, `\"`, `\$`) round-trips a value containing any of
-these characters.
+Your shell's own variables are not passed on by themselves. A `.env` file can
+pull in the ones you want, like `USER` above. The file then lists everything the
+project uses, and the project comes out the same on every machine.
 
 ```mermaid
 flowchart LR
@@ -39,107 +35,39 @@ flowchart LR
     OS -->|"--os-env / -E"| M
 ```
 
-### Why This Matters
+### The `--os-env` / `-E` flag
 
-- **Security**: Sensitive environment variables from your shell don't
-  accidentally leak into containers
-- **Reproducibility**: The same compose file behaves the same way on different
-  machines
-- **Explicitness**: You always know exactly which variables are available
-
-## The `--os-env` / `-E` Flag
-
-If you need full docker-compose compatibility, use the `--os-env` flag:
+With `-E` the whole shell environment is available, as in `docker compose`:
 
 ```bash
-incus-compose --os-env up
+export API_KEY=your-api-key
 incus-compose -E up
 ```
 
-This includes all OS environment variables directly, matching docker-compose
-behavior.
+When a key is in both, the shell wins over `.env`.
 
-`--os-env` resolves before `.env`/`--env-file` in the merge order: when a key is
-set by both, the shell's value wins and the `.env` value for that key is dropped
-rather than overriding it.
+### Special characters in values
 
-## Examples
-
-### Using .env files (recommended)
-
-```env
-# .env
-DATABASE_URL=postgres://localhost/mydb
-API_KEY=your-api-key
-USER=${USER}
-```
-
-```yaml
-# compose.yaml
-services:
-  app:
-    environment:
-      DATABASE_URL: ${DATABASE_URL}
-      API_KEY: ${API_KEY}
-      DEPLOYED_BY: ${USER}
-```
-
-```bash
-incus-compose up
-```
-
-### Using --os-env for compatibility
-
-```bash
-export DATABASE_URL=postgres://localhost/mydb
-incus-compose --os-env up
-```
-
-## Quick Reference
-
-| Method     | Variables Available                         | Use Case                                    |
-| ---------- | ------------------------------------------- | ------------------------------------------- |
-| Default    | `.env` files only (can interpolate OS vars) | Production, CI/CD                           |
-| `--os-env` | All OS environment variables                | Quick testing, docker-compose compatibility |
+A `$` in a value is interpolated too: `PASSWORD=abc$def` becomes `abc`. For a
+value with `$`, quotes or backslashes, use double quotes and escape them:
+`PASSWORD="abc\$def"`.
 
 ## CLI Configuration
 
-Every global flag can be set via an environment variable. Flags given on the
-command line take precedence over environment variables.
+Flags can also be set with an environment variable. A flag on the command line
+wins over the variable, and the variable over the default.
 
-```mermaid
-flowchart TD
-    S([resolve a flag]) --> A{given on the command line?}
-    A -->|yes| USEF[use the flag]
-    A -->|no| B{"INCUS_COMPOSE_* variable set?"}
-    B -->|yes| USEE[use the variable]
-    B -->|no| USED[use the built-in default]
+The name is `INCUS_COMPOSE_<COMMAND>_<FLAG>`, so `--timeout` is
+`INCUS_COMPOSE_UP_TIMEOUT` on `up` and `INCUS_COMPOSE_DOWN_TIMEOUT` on `down`.
+`incus-compose <command> --help` shows the variable behind each flag.
+
+```bash
+export INCUS_REMOTE=myserver
+export INCUS_COMPOSE_FILE=compose.yaml,compose.prod.yaml
+incus-compose up -d
+
+INCUS_COMPOSE_DEBUG=1 incus-compose up
 ```
-
-Every command-specific flag can be set too, scoped per command as
-`INCUS_COMPOSE_<COMMAND>_<FLAG>` - e.g. `--timeout` on `up` is
-`INCUS_COMPOSE_UP_TIMEOUT`, `--timeout` on `down` is
-`INCUS_COMPOSE_DOWN_TIMEOUT`. Each command gets its own variable even when the
-flag name is shared, so setting one never leaks into another command. Each
-command's page in the [CLI Reference](cli-reference/index.md) lists its own
-variables, or run `incus-compose <command> --help` - every flag's env var is
-shown inline as `[$VAR_NAME]`.
-
-Nine flags are the deliberate exception and have **no** environment variable,
-because a forgotten shell variable would silently make every future invocation
-destructive or a no-op instead of just changing cosmetic output:
-
-| Flag         | Command          | Why                                                           |
-| ------------ | ---------------- | ------------------------------------------------------------- |
-| `--recreate` | `up`             | Would silently recreate containers on every `up`              |
-| `--project`  | `down`           | Would silently delete the whole project                       |
-| `--volumes`  | `down`           | Would silently delete volumes                                 |
-| `--dry-run`  | `exec`           | Would silently no-op every `exec`, breaking scripts           |
-| `--dry-run`  | `cp`             | Would silently no-op every copy                               |
-| `--dry-run`  | `port-forward`   | Would silently no-op every forward                            |
-| `--signal`   | `kill`           | Takes only `SIGKILL`, which is already the default            |
-| `--yes`      | `backup restore` | Would silently skip the confirmation on a destructive restore |
-| `--dry-run`  | `backup restore` | Would silently no-op every restore                            |
 
 ### Project and Files
 
@@ -174,82 +102,74 @@ _Direct server connection (`--server-url`) since: v1.3.5_
 
 ### Display and Debugging
 
-| Variable                | Flag        | Description                                                      |
-| ----------------------- | ----------- | ---------------------------------------------------------------- |
-| `INCUS_COMPOSE_ANSI`    | `--ansi`    | Control ANSI output: `never`, `always`, `auto` (default: `auto`) |
-| `INCUS_COMPOSE_DEBUG`   | `--debug`   | Enable debug logging (`true`/`1`)                                |
-| `INCUS_COMPOSE_TRACE`   | `--trace`   | Per-event logging, which implies `--debug`; read by ic-healthd   |
-| `INCUS_COMPOSE_WORKERS` | `--workers` | Number of concurrent workers (default: `4`)                      |
-| `NO_COLOR`              | --          | Disable color output ([no-color.org](https://no-color.org/))     |
+| Variable                 | Flag         | Description                                                        |
+| ------------------------ | ------------ | ------------------------------------------------------------------ |
+| `INCUS_COMPOSE_ANSI`     | `--ansi`     | Colors and control characters: `never`, `always`, `auto` (default) |
+| `INCUS_COMPOSE_PROGRESS` | `--progress` | Progress output: `auto` (default), `tty`, `plain`, `json`, `quiet` |
+| `INCUS_COMPOSE_DEBUG`    | `--debug`    | Debug logging                                                      |
+| `INCUS_COMPOSE_TRACE`    | `--trace`    | Log every event too, implies `--debug`                             |
+| `INCUS_COMPOSE_WORKERS`  | `--workers`  | How many things run at once (default: `4`)                         |
+| `NO_COLOR`               | -            | No colors, see [no-color.org](https://no-color.org/)               |
 
-`--builder`, `--healthd-*` and `--no-dns` / `--dns-image` are command flags
-(`up`, `build`, `pull`, `healthd up`, `healthd down`), not global ones - see
-[up and down](cli-reference/up-and-down.md#environment-variables),
-[Images](cli-reference/images.md#environment-variables) and
-[Extensions](cli-reference/extensions/index.md#environment-variables) for their
-per-command variable names.
+### Shared by several commands
 
-`--allow-local-storage` is also an `up` flag, but its variable keeps the
-unscoped name `INCUS_COMPOSE_ALLOW_LOCAL_STORAGE` instead of
-`INCUS_COMPOSE_UP_...` - see
-[up and down](cli-reference/up-and-down.md#environment-variables).
+These have no command in their name, because more than one command reads them:
 
-The ic-healthd daemon reads a further set of `INCUS_COMPOSE_HEALTHD_*` variables
-of its own, which incus-compose injects into the sidecar - see
-[The ic-healthd daemon](#the-ic-healthd-daemon) below.
+| Variable                                                       | Flag                                    | Description                                                                                                           |
+| -------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `INCUS_COMPOSE_SCALE`                                          | `--scale`                               | Number of instances, `service=num`                                                                                    |
+| `INCUS_COMPOSE_REMOVE_ORPHANS`                                 | `--remove-orphans`                      | Remove instances that are no longer in the compose file                                                               |
+| `INCUS_COMPOSE_NO_HEALTHD`                                     | `--no-healthd`                          | Do without [ic-healthd](healthd.md)                                                                                   |
+| `INCUS_COMPOSE_EXTERNAL_HEALTHD`                               | `--external-healthd`                    | Use a [healthd of your own](healthd.md#using-your-own-healthd)                                                        |
+| `INCUS_COMPOSE_HEALTHD_SCOPE`, `_INCUS`, `_NETWORK`            | `--healthd-scope`, `-incus`, `-network` | [Scope](healthd.md#scope-one-daemon-or-one-per-project) and [network](healthd.md#network-configuration) of ic-healthd |
+| `INCUS_COMPOSE_NO_DNS`                                         | `--no-dns`                              | Do without [ic-dns](dns.md)                                                                                           |
+| `INCUS_COMPOSE_NETWORK_DRIVER`, `INCUS_COMPOSE_NETWORK_UPLINK` | `--network-driver`, `--network-uplink`  | [Network driver](compose-compatibility/networks.md#network-drivers-ovn-and-bridge)                                    |
+| `INCUS_COMPOSE_ALLOW_LOCAL_STORAGE`                            | `--allow-local-storage`                 | Scale on a cluster without [shared storage](extras.md#cluster-local-storage-override)                                 |
+| `INCUS_COMPOSE_BACKUP_POOL`                                    | `--pool`                                | Storage pool for [backups](cli-reference/extensions/backup.md)                                                        |
+| `INCUS_COMPOSE_STOP_WITH_DEPS`                                 | `--with-deps`                           | [Linked services](cli-reference/index.md#linked-services) too, for `stop` and `kill`                                  |
 
-### Examples
+### Images of incus-compose
 
-```bash
-# Use a configured Incus remote
-export INCUS_REMOTE=myserver
-incus-compose up
+These have no flag. `{version}` in the value is replaced with the version of
+incus-compose.
 
-# Set project defaults in your shell profile
-export INCUS_COMPOSE_FILE=compose.yaml,compose.prod.yaml
-export INCUS_COMPOSE_PROJECT_NAME=myapp
-incus-compose up
+| Variable                      | Default                                          |
+| ----------------------------- | ------------------------------------------------ |
+| `INCUS_COMPOSE_HEALTHD_IMAGE` | `ghcr.io/lxc/incus-compose/ic-healthd:{version}` |
+| `INCUS_COMPOSE_DNS_IMAGE`     | `ghcr.io/lxc/incus-compose/ic-dns:{version}`     |
+| `INCUS_COMPOSE_SLEEP_IMAGE`   | `ghcr.io/lxc/incus-compose/ic-sleep:{version}`   |
 
-# Debug with extra workers
-INCUS_COMPOSE_DEBUG=1 INCUS_COMPOSE_WORKERS=20 incus-compose up
-```
+### Flags without a variable
+
+A forgotten variable must not delete, replace or skip anything, so these can
+only be given on the command line:
+
+| Command                      | Flags                          |
+| ---------------------------- | ------------------------------ |
+| `up`                         | `--recreate`                   |
+| `down`                       | `--project`, `--volumes`       |
+| `kill`                       | `--signal`                     |
+| `exec`, `cp`, `port-forward` | `--dry-run`                    |
+| `backup create`              | `--name`, `--live`             |
+| `backup restore`             | `--name`, `--yes`, `--dry-run` |
 
 ## The ic-healthd daemon
 
-These are read by the `ic-healthd` binary itself, not by incus-compose. In the
-normal flow incus-compose sets them on the sidecar and you never touch them;
-they matter when you run the daemon yourself (see
-[Running the daemon directly](healthd.md#running-the-daemon-directly)).
+The sidecars read variables of their own, `INCUS_COMPOSE_HEALTHD_*` and
+`INCUS_COMPOSE_DNS_*`. incus-compose sets them, and you only need them to run a
+daemon yourself. They are listed under
+[ic-healthd](developer/healthd.md#running-the-daemon-directly) and
+[ic-dns](developer/dns.md#running-the-daemon-directly).
 
-| Variable                               | Flag               | Default                         | Description                                                         |
-| -------------------------------------- | ------------------ | ------------------------------- | ------------------------------------------------------------------- |
-| `INCUS_COMPOSE_HEALTHD_INCUS`          | `--incus`          | -                               | Incus API URL the daemon connects to                                |
-| `INCUS_COMPOSE_HEALTHD_TOKEN`          | `--token`          | -                               | One-time trust token used to register its cert                      |
-| `INCUS_COMPOSE_HEALTHD_HTTP_TOKEN`     | `--http-token`     | -                               | Bearer token required on the HTTP endpoints; empty leaves them open |
-| `INCUS_COMPOSE_HEALTHD_PROJECTS`       | `--project`        | -                               | Projects to watch, comma-separated; see below                       |
-| `INCUS_COMPOSE_HEALTHD_PROJECT_MARKER` | `--project-marker` | `user.healthcheck.scope=global` | Project config `KEY=VALUE` consulted when `_PROJECTS` is unset      |
-| `INCUS_COMPOSE_HEALTHD_OWN_PROJECT`    | `--own-project`    | -                               | Project the daemon's own container runs in                          |
-| `INCUS_COMPOSE_HEALTHD_OWN_NAME`       | `--own-name`       | -                               | The daemon's own instance name; empty skips itself                  |
-| `INCUS_COMPOSE_HEALTHD_DATA_DIR`       | `--data-dir`       | `/var/lib/ic-healthd`           | Persistent directory for the generated cert/key                     |
-| `INCUS_COMPOSE_HEALTHD_SECRETS_DIR`    | `--secrets-dir`    | `/secrets`                      | Directory holding the token file                                    |
-| `INCUS_COMPOSE_HEALTHD_DEBUG`          | `--debug`          | `false`                         | Verbose logging                                                     |
-| `INCUS_COMPOSE_HEALTHD_TRACE`          | `--trace`          | `false`                         | Per-event logging, which implies `--debug`                          |
+Two of them you may meet anyway:
 
-`_PROJECTS` may be left unset, in which case the daemon watches every project it
-can see whose config matches `_PROJECT_MARKER` - by default
-`user.healthcheck.scope=global`, which is what incus-compose stamps on the
-projects it hands to the shared daemon. A bare key means `KEY=true`. Set
-`_PROJECTS` explicitly and it is used verbatim, marker ignored. Either way the
-daemon's trust token bounds what it can see at all.
-
-Note that `INCUS_COMPOSE_HEALTHD_INCUS` has two different readers: on `up` and
-`healthd up` it tells _incus-compose_ what endpoint to configure the sidecar
-with, and in the table above it is what the _daemon_ dials. They agree in the
-normal flow because the former is how the latter gets set.
+- `INCUS_COMPOSE_HEALTHD_INCUS` is the URL the sidecar reaches Incus at. `up`
+  and `healthd up` read it and pass it on to the daemon.
+- `INCUS_COMPOSE_HEALTHD_HTTP_TOKEN` protects the daemon's HTTP endpoints, see
+  [HTTP bearer token](healthd.md#http-bearer-token).
 
 ## See Also
 
-- [CLI Reference](cli-reference/index.md) - commands, flags, and their
-  per-command variables
-- [Compose Compatibility](compose-compatibility/services.md#environment) -
-  interpolation and `env_file` support
+- [CLI Reference](cli-reference/index.md) - commands, flags and their variables
+- [Services](compose-compatibility/services.md#environment) - `environment:` and
+  `env_file:`

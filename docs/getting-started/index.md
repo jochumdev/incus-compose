@@ -1,87 +1,235 @@
 # Getting Started
 
-incus-compose lets you run your existing `compose.yaml` files directly on Incus
-without Docker.
+incus-compose is a drop-in replacement for `docker compose` that runs your
+existing `compose.yaml` files on Incus.
 
 ## Prerequisites
 
-- Incus 7.0.2 (LTS, unreleased) or 7.5+ (unreleased) installed and running.
-  Older daemons are refused when a command connects: they lack the API
-  extensions incus-compose relies on
-- Access to an Incus server (local or remote)
-- `podman` or `docker` for image building (see [Builds](../builds.md))
+- An Incus server, on this machine or another one: version 7.5 or newer, or
+  7.0.2 LTS
+- The `incus` client on your machine
+- To [build images](../builds.md): `buildah`, `podman` or `docker`
 
 ### Incus must listen on the network (required)
 
-incus-compose requires the Incus server to listen on the network. Set
-`core.https_address`:
+Set this once on the server, even if you use Incus only locally:
 
 ```bash
 incus config set core.https_address=:8443
 ```
 
-This is **required while image caching is on**, which it is by default, even for
-a local Incus reached over the Unix socket. incus-compose caches images in a
-separate Incus project and copies each one into your project on `up`. That
-cross-project copy uses Incus pull mode, which needs the server to be reachable
-over the network: the same daemon pulls the image from itself. Without
-`core.https_address` set, incus-compose refuses to connect, and health checks
-are skipped.
+incus-compose needs it for two things: Incus copies
+[cached images](#image-caching) from project to project over the network, and
+[ic-healthd](../healthd.md) connects to it. To listen on one address only, use
+`10.0.0.5:8443` instead of `:8443`.
 
-With caching off (`--image-cache ""`) incus-compose connects without it and
-pulls images straight into each project; health checks are still skipped.
+## Installation
 
-Only the server setting matters here; the client connection itself can stay on
-the Unix socket. See [Local vs Remote Incus](index.md#local-vs-remote-incus) for
-the handful of behaviours that do depend on how you connect.
+### Install script (recommended)
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/lxc/incus-compose/main/install.sh | sh -s -- -b ~/.local/bin
+```
+
+The script downloads the release for your system and compares its checksum. In a
+directory of your own, as here,
+[`self-update`](../cli-reference/extensions/index.md#self-update) works too. For
+all users of the machine:
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/lxc/incus-compose/main/install.sh | sudo sh -s -- -b /usr/local/bin
+```
+
+To get a certain version, add its tag at the end, for example `v1.5.2`.
+
+### Binary
+
+Every release has archives for Linux, macOS and Windows on the
+[Releases page](https://github.com/lxc/incus-compose/releases). On macOS and
+Windows, incus-compose works with an Incus server on a Linux machine, see
+[Installing on Windows](windows.md).
+
+### Source
+
+```bash
+go install github.com/lxc/incus-compose/cmd/incus-compose@latest
+```
+
+A binary built this way uses the `latest` sidecar images. To work on
+incus-compose itself, see [Developer](../developer/index.md).
+
+## Your first project
+
+Create a directory with this `compose.yaml`:
+
+```yaml
+services:
+  db:
+    image: docker.io/postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: example
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+
+  web:
+    image: docker.io/nginx:alpine
+    ports:
+      - "8080:80"
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  pgdata:
+```
+
+Start it:
+
+```bash
+incus-compose up -d
+```
+
+and open `http://localhost:8080`, or the address of your Incus server.
+
+```bash
+incus-compose list             # what is there, and is it healthy?
+incus-compose logs -f          # follow the logs
+incus-compose exec db psql -U postgres
+
+incus-compose down             # remove the instances, the data stays
+incus-compose down --project   # remove everything, the data too
+```
+
+### What `up` does
+
+```mermaid
+flowchart TD
+    S([incus-compose up]) --> P["create the Incus project,<br/>named after your directory"]
+    P --> HD{"any healthcheck, restart policy,<br/>or service_healthy dependency?"}
+    HD -->|yes| SC[start the ic-healthd sidecar]
+    HD -->|no| IMG
+    SC --> IMG{"image already in the cache?"}
+    IMG -->|yes| CP[copy it into the project]
+    IMG -->|no| PULL["pull from the registry,<br/>store it in the cache"]
+    PULL --> CP
+    CP --> NV[create networks and volumes]
+    NV --> INST["create and start instances<br/>in dependency order"]
+    INST --> WAIT["wait for service_healthy<br/>dependencies to report healthy"]
+```
+
+The sidecar [ic-healthd](../healthd.md) runs the health checks and restarts what
+fails. `up` waits for it wherever `service_healthy` is used. If something about
+health or restarts looks wrong,
+[look there first](../healthd.md#debugging-ic-healthd).
+
+### Every instance has an address
+
+```bash
+$ incus-compose list
++----------+---------+---------------+--------------------------+---------+---------+--------------+
+|   KIND   |  NAME   |  INCUS_NAME   |          IMAGE           | STATUS  | HEALTH  |  ADDRESSES   |
++----------+---------+---------------+--------------------------+---------+---------+--------------+
+| network  | default | ic-wsxnuht7zt |                          | Exists  |         |              |
++----------+---------+---------------+--------------------------+---------+---------+--------------+
+| instance | app     | app-1         | docker.io/node:20-alpine | Running | Unknown | 10.210.241.3 |
+|          +---------+---------------+--------------------------+---------+---------+--------------+
+|          | web     | web-1         | docker.io/nginx:alpine   | Running | Unknown | 10.210.241.2 |
++----------+---------+---------------+--------------------------+---------+---------+--------------+
+```
+
+From the machine Incus runs on you can use it directly, without publishing a
+port: `curl http://10.210.241.2`.
+
+### Every project is its own
+
+A compose project gets an Incus project with its own instances, networks and
+volumes. It is named after the directory, or with `-p`:
+
+```bash
+incus-compose -p testing up -d
+```
+
+## Settings for Incus
+
+Keep what belongs to Incus in a `compose.incus.yaml` next to your
+`compose.yaml`. It is loaded automatically, and the original file stays as it
+is:
+
+```yaml
+# compose.incus.yaml
+services:
+  web:
+    ports: !reset [] # reach it by its address instead
+    networks:
+      default:
+        ipv4_address: 10.131.32.17
+
+networks:
+  default:
+    x-incus:
+      ipv4.address: 10.131.32.1/24
+```
+
+See [Extras](../extras.md) for what is possible.
+
+## Image Caching
+
+Images are pulled into the Incus project `incus-compose-cache` and copied from
+there into your projects. So the first `up` takes a while, and the next ones, in
+any project, do not need the registry. The cache stays when you remove a
+project.
+
+To use another project, or none, set
+[`--image-cache`](../cli-reference/index.md#disabling-the-cache).
+
+## Local vs Remote Incus
+
+incus-compose uses your Incus remotes. `--remote`, or `INCUS_REMOTE`, chooses
+another one than the default.
+
+```bash
+incus-compose --remote homeserver up -d
+```
+
+Two things depend on where the server is:
+
+|                                    | Server on this machine     | Server elsewhere                                                   |
+| ---------------------------------- | -------------------------- | ------------------------------------------------------------------ |
+| Bind mounts                        | work                       | need [`seed`](../extras.md#volume-seeding), which copies the files |
+| Health checks over the Unix socket | need an address, see below | -                                                                  |
+
+A bind mount is opened by the server, so the path has to exist there. If it
+does, and you mean that path, see
+[Remote bind mounts](../extras.md#remote-bind-mounts).
 
 ### HTTPS Remote (for remote servers and health checks)
 
-Connect the client over HTTPS when Incus runs on another host, or when you use
-health checks: the `ic-healthd` sidecar reaches Incus over HTTPS. By default
-healthd uses the project's own network and reaches Incus over that bridge; use
-`--healthd-network` / `--healthd-incus` if your setup differs, see
-[Network Configuration](../healthd.md#network-configuration).
+ic-healthd connects to Incus over HTTPS. With an HTTPS remote it finds the
+address by itself, also when the server is this machine. Over the Unix socket it
+needs a `core.https_address` with a host in it, such as `10.0.0.5:8443`, or
+[`--healthd-incus`](../healthd.md#network-configuration).
 
-1. Generate a cert and add it to the trust store as admin cert
-
-```bash
-# Generate and trust a certificate
-incus remote generate-certificate
-incus config trust add-certificate ~/.config/incus/client.crt
-```
-
-2. Add it as remote and set it as default remote
+To add a remote, create a token on the server:
 
 ```bash
-incus remote add local-https <a-ip-of-your-host>
-
-# Switch to local-https as default remote
-incus remote switch local-https
+incus config trust add my-laptop
 ```
 
-3. Test your new remote
+and use it on your machine:
 
 ```bash
-incus list --all-projects
+incus remote add homeserver <address of the server>
+incus remote switch homeserver
+incus list --all-projects # test it
 ```
-
-#### Listen on a specific IP Address
-
-If you don't want to listen on all interfaces, set the
-`INCUS_COMPOSE_HEALTHD_INCUS` environment variable or call up with
-`--healthd-incus`; see
-[Network Configuration](../healthd.md#network-configuration).
 
 ### Project-restricted certificate (shared servers)
 
-A certificate restricted to some projects
-(`incus config trust add --restricted`) cannot create or edit projects, mint
-trust tokens, or create anything in the `default` project. incus-compose detects
-such a certificate and works within that, given an admin who prepares the server
-for it.
-
-The admin, with an unrestricted certificate:
+On a shared server, a user can get a certificate that is restricted to some
+projects. It cannot create projects or trust tokens, so an admin prepares the
+server:
 
 ```bash
 # The project, with the marks incus-compose would otherwise set on it
@@ -98,9 +246,9 @@ incus project create myapp-global
 incus config trust add myapp-ci --restricted --projects myapp,myapp-cache,myapp-global
 ```
 
-The user then points incus-compose at the cache and the global project, and
-attaches services to a bridge the admin made in `default`, as an
-[external network](../compose-compatibility/networks.md):
+The user names the cache and the global project, and uses a bridge the admin
+made as an
+[external network](../compose-compatibility/networks.md#external-networks):
 
 ```bash
 incus-compose --image-cache myapp-cache --global-project myapp-global up
@@ -119,431 +267,32 @@ networks:
     name: incusbr0
 ```
 
-A global project shared by several tenants works too, at the cost of each of
-them seeing the others' locks.
+Several users can share one global project. They then see each other's locks.
 
-On an OVN server the admin can instead create the project with
-`-c features.networks=true`, and the certificate then creates its own OVN
-networks and ACLs inside it. It cannot list the uplinks in `default`, so name
-one with `--network-uplink` or `x-incus-compose.network.uplink`, unless only one
-is available to the project, which Incus then picks itself. To offer just one,
-the admin restricts the project with `-c restricted=true` and
-`-c restricted.networks.uplinks=<uplink>`; a restricted project also needs
-`-c restricted.containers.lowlevel=allow`, since incus-compose sets `raw.lxc` on
-its containers.
+With such a certificate incus-compose
 
-With a restricted certificate incus-compose:
+- does not start ic-healthd and ic-dns, since both need a trust token. The admin
+  can run an ic-healthd for the project, and the user connects to it with
+  [`--external-healthd`](../healthd.md#using-your-own-healthd)
+- does not write the names of services to a bridge it may not edit
+- tells you what to ask the admin for when something is missing
 
-- skips healthd and DNS with a warning: both sidecars enroll with a trust token,
-  which only the admin can mint. An admin can run healthd for the project; use
-  it with `--external-healthd` or `x-incus-compose.healthd.external`. Run
-  directly, `healthd up` and `dns up` stop with an error
-- skips the service-name DNS records on a bridge it may not edit, with a warning
-- stops with a message naming what to ask the admin for when the project is
-  missing, not granted, or lacks the marks above, and on `down --project`
-
-## Local vs Remote Incus
-
-> **The Incus server must have `core.https_address` set while image caching is
-> on**, even for a local Unix-socket client. Image caching copies images between
-> Incus projects using pull mode, which requires the server to be reachable over
-> the network. See
-> [Getting Started](index.md#incus-must-listen-on-the-network-required).
-
-With that in place, a few behaviors still depend on whether incus-compose talks
-to a local Incus over the Unix socket or to a remote daemon over HTTPS:
-
-| Feature       | Local (Unix socket)                                                     | Remote (HTTPS)                                                    |
-| ------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Bind mounts   | Supported                                                               | Pass-through only when incusd is the same machine; otherwise seed |
-| Health checks | Auto when `core.https_address` names a host, else set `--healthd-incus` | Auto                                                              |
-
-```mermaid
-flowchart LR
-    subgraph L["local - unix socket"]
-        direction TB
-        CU[client] --> BM["bind mounts: supported"]
-        CU --> SET["health checks: automatic only if<br/>core.https_address names a host"]
-    end
-
-    subgraph R["remote - HTTPS"]
-        direction TB
-        CH[client] --> BM2["bind mounts: pass-through only if<br/>incusd is this same machine,<br/>else seed or a named volume"]
-        CH --> HC["health checks: automatic,<br/>core.https_address or the bridge IP"]
-    end
-
-    L --> D["incusd<br/>needs core.https_address<br/>either way"]
-    R --> D
-```
-
-The line for bind mounts is not the transport, it is which machine holds the
-files. A pass-through bind is a disk device whose source **incusd** opens on its
-own filesystem, so the path has to be on the server. Over HTTPS to the machine
-you are sitting at (a `local-https` remote, say), that is still true and bind
-mounts work normally.
-
-Talking to a server somewhere else, incus-compose refuses a pass-through bind
-with `not on the same host` rather than handing incusd a path it will not find.
-The check compares the remote's address against your own interfaces, so it also
-refuses a different machine that happens to have the same directory layout, even
-though incusd could have resolved it.
-
-Copy the files across with [`x-incus-compose.seed`](../extras.md#volume-seeding)
-and none of this applies: that is what the option is for.
-
-For health checks, ic-healthd reaches Incus over HTTPS. When
-`core.https_address` names a host (`10.0.0.5:8443`) that address is used,
-however you connected. Only a bare `:8443` falls back to the bridge IP plus the
-port incus-compose connected on, which a Unix socket does not have, so there the
-endpoint must be set explicitly. See
-[Network Configuration](../healthd.md#network-configuration).
-
-## Installation
-
-### Install script (recommended)
-
-The install script downloads the matching release for your OS/developer and
-verifies it against the published SHA-256 checksums.
+**With OVN** the project can have networks of its own. The admin creates it with
+`-c features.networks=true`. The user names the uplink with `--network-uplink`,
+unless there is only one. To offer just one, the admin adds:
 
 ```bash
-# Into a user-writable directory on your PATH (no sudo and self-update working)
-curl -sSfL https://raw.githubusercontent.com/lxc/incus-compose/main/install.sh | sh -s -- -b ~/.local/bin
-
-# Or System-wide into /usr/local/bin
-curl -sSfL https://raw.githubusercontent.com/lxc/incus-compose/main/install.sh | sudo sh -s -- -b /usr/local/bin
+-c restricted=true \
+-c restricted.networks.uplinks=<uplink> \
+-c restricted.containers.lowlevel=allow # incus-compose sets raw.lxc
 ```
-
-Pass a release tag as the final argument to pin a version, e.g.
-`... | sudo sh -s -- -b /usr/local/bin 1.0.0-beta15`. Without a tag the latest
-release is installed.
-
-### Binary
-
-Download a prebuilt archive from the
-[Releases Page](https://github.com/lxc/incus-compose/releases).
-
-On Windows and MacOS, incus-compose runs as a client that drives a remote Incus
-host over HTTPS - see [Installing on Windows](windows.md).
-
-### Source
-
-```bash
-# Build from source
-git clone https://github.com/lxc/incus-compose
-cd incus-compose
-cp .env.sample .env
-just build
-
-# Or install directly
-go install github.com/lxc/incus-compose/cmd/incus-compose@latest
-```
-
-> Source builds use `ic-healthd:latest` by default which might be out-of-sync
-> use
-> `-ldflags="-X github.com/lxc/incus-compose/cmd/incus-compose/version.Version=v1.3.2"`
-> to pin a healthd version.
-
-## Quick Start
-
-### 1. Create a compose.yaml
-
-```yaml
-services:
-  web:
-    image: docker.io/nginx:alpine
-    ports:
-      - "8080:80"
-    volumes:
-      - ./html:/usr/share/nginx/html:ro
-
-  app:
-    image: docker.io/node:20-alpine
-    working_dir: /app
-    volumes:
-      - ./app:/app
-    command: node server.js
-    depends_on:
-      - web
-```
-
-### 2. Start your services
-
-```bash
-incus-compose up
-```
-
-This will:
-
-- Create an Incus project named after your directory
-- Pull images if needed
-- Create networks and volumes
-- Start containers in dependency order
-
-```mermaid
-flowchart TD
-    S([incus-compose up]) --> P["create the Incus project,<br/>named after your directory"]
-    P --> HD{"any healthcheck, restart policy,<br/>or service_healthy dependency?"}
-    HD -->|yes| SC[start the ic-healthd sidecar]
-    HD -->|no| IMG
-    SC --> IMG{"image already in the cache?"}
-    IMG -->|yes| CP[copy it into the project]
-    IMG -->|no| PULL["pull from the registry,<br/>store it in the cache"]
-    PULL --> CP
-    CP --> NV[create networks and volumes]
-    NV --> INST["create and start instances<br/>in dependency order"]
-    INST --> WAIT["wait for service_healthy<br/>dependencies to report healthy"]
-```
-
-If your compose file uses health checks, incus-compose manages the `ic-healthd`
-sidecar automatically. It is transparent during normal use, but it is also a
-core component: all `healthcheck`, `restart:` and `depends_on: service_healthy`
-behavior is enforced by this sidecar, not by Incus. A working healthd is also
-required to bring up a project that has `service_healthy` dependencies - `up`
-waits for healthd to report them healthy, so a broken healthd makes `up` hang
-and fail (unless you pass `--no-healthd`). If health, restart, or startup
-behavior ever looks wrong, debug healthd first - see
-[Health Checking](../healthd.md) and
-[Debugging ic-healthd](../healthd.md#debugging-ic-healthd).
-
-### 3. Check status
-
-```bash
-incus-compose list
-```
-
-### 4. View logs
-
-```bash
-# View logs from all services
-incus-compose logs
-
-# Follow logs in real-time
-incus-compose logs -f
-
-# View logs from specific services
-incus-compose logs web app
-```
-
-### 5. Stop and remove
-
-```bash
-# Stop and remove containers
-incus-compose down
-
-# Also remove images used by the services
-incus-compose down --images
-
-# Remove the whole project, including volumes and images
-incus-compose down --project
-```
-
-## compose.incus.yaml Override
-
-`compose.incus.yaml` is loaded automatically when it exists next to the selected
-`compose.yaml`. This lets you keep an upstream or Docker-focused Compose file
-unchanged while adding Incus-specific settings in a separate file.
-
-Typical uses:
-
-- Remove Docker-only port publishing with `ports: !reset []`
-- Add explicit health checks for `ic-healthd`
-- Set
-  [static service IPs](../compose-compatibility/networks.md#static-ip-assignment)
-  on Incus networks
-- Pass raw Incus network or instance options via `x-incus`
-
-Example `compose.incus.yaml`:
-
-```yaml
-services:
-  web:
-    ports: !reset []
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost"]
-    networks:
-      default:
-        ipv4_address: 10.131.32.17/24
-
-networks:
-  default:
-    x-incus:
-      ipv4.nat: "true"
-      ipv4.address: 10.131.32.1/24
-```
-
-The file follows normal
-[Compose merge rules](https://docs.docker.com/reference/compose-file/merge). For
-example, `!reset []` clears a list from the base file. See
-[Compose Compatibility](../extras.md#the-incus-override-file) for details.
-
-## Common Workflows
-
-### Multi-service application
-
-```yaml
-services:
-  db:
-    image: docker.io/postgres:16-alpine
-    environment:
-      POSTGRES_PASSWORD: dev123
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-
-  api:
-    image: docker.io/myapp/api:latest
-    depends_on:
-      - db
-    environment:
-      DATABASE_URL: postgres://postgres:dev123@db/myapp
-
-  web:
-    image: docker.io/myapp/frontend:latest
-    depends_on:
-      - api
-    ports:
-      - "3000:80"
-
-volumes:
-  pgdata:
-```
-
-Services start in dependency order:
-
-```mermaid
-flowchart LR
-    DB[db] -->|"api depends_on db"| API[api]
-    API -->|"web depends_on api"| WEB[web]
-```
-
-### Using environment files
-
-```env
-# .env
-DB_PASSWORD=secret123
-API_PORT=3000
-```
-
-```yaml
-services:
-  api:
-    image: docker.io/myapp/api:latest
-    environment:
-      DATABASE_PASSWORD: ${DB_PASSWORD}
-    ports:
-      - "${API_PORT}:3000"
-```
-
-Only variables defined in `.env` are available (not your shell environment).
-
-## Key Differences from Docker Compose
-
-### Real IP Addresses
-
-Incus gives each container a real IP on your network:
-
-```bash
-$ incus-compose list
-+----------+---------+---------------+--------------------------+---------+---------+--------------+
-|   KIND   |  NAME   |  INCUS_NAME   |          IMAGE           | STATUS  | HEALTH  |  ADDRESSES   |
-+----------+---------+---------------+--------------------------+---------+---------+--------------+
-| network  | default | ic-wsxnuht7zt |                          | Exists  |         |              |
-+----------+---------+---------------+--------------------------+---------+---------+--------------+
-| instance | app     | app-1         | docker.io/node:20-alpine | Running | Unknown | 10.210.241.3 |
-|          +---------+---------------+--------------------------+---------+---------+--------------+
-|          | web     | web-1         | docker.io/nginx:alpine   | Running | Unknown | 10.210.241.2 |
-+----------+---------+---------------+--------------------------+---------+---------+--------------+
-```
-
-You can access containers directly: `curl http://10.210.241.2`
-
-### Port Publishing
-
-Published ports use Incus proxy devices (not iptables NAT):
-
-```yaml
-ports:
-  - "8080:80" # Host 8080 → Container 80
-```
-
-### Volumes
-
-Named volumes are Incus custom storage volumes with automatic UID/GID shifting:
-
-```yaml
-volumes:
-  data:/app/data  # Named volume with proper permissions
-  ./local:/app    # Bind mount (incusd must be on this machine)
-```
-
-A bind mount is passed through to incusd, which opens the path on its own
-filesystem, so it works when the server is this machine, over the Unix socket or
-over HTTPS. Against a server elsewhere, either use a named volume or set
-[`x-incus-compose.seed: true`](../extras.md#volume-seeding) to copy the files
-across.
-
-### Networks
-
-Each network becomes an Incus bridge network with deterministic naming:
-
-```yaml
-networks:
-  frontend:
-  backend:
-```
-
-Long network names are hashed to fit Linux interface limits (13 chars for
-dhclient compatibility).
-
-## Project Isolation
-
-Each compose project gets its own Incus project:
-
-```bash
-$ incus-compose -p myapp up
-# Creates Incus project "myapp"
-
-$ incus-compose -p testing up
-# Separate Incus project "testing"
-```
-
-Projects are isolated: separate networks, volumes, and instances.
-
-## Image Caching
-
-Images are cached in either the `incus-compose-cache` project or the project you
-set via the `INCUS_COMPOSE_IMAGE_CACHE` env:
-
-```bash
-$ incus project list
-+---------------------------+--------+----------+-----------------+-----------------+----------+---------------+------------------------------------------+---------+
-|           NAME            | IMAGES | PROFILES | STORAGE VOLUMES | STORAGE BUCKETS | NETWORKS | NETWORK ZONES |               DESCRIPTION                | USED BY |
-+---------------------------+--------+----------+-----------------+-----------------+----------+---------------+------------------------------------------+---------+
-| default (current)         | YES    | YES      | YES             | YES             | YES      | YES           | Default Incus project                    | 14      |
-+---------------------------+--------+----------+-----------------+-----------------+----------+---------------+------------------------------------------+---------+
-| immich                    | YES    | YES      | YES             | YES             | NO       | NO            | incus-compose: immich                    | 7       |
-+---------------------------+--------+----------+-----------------+-----------------+----------+---------------+------------------------------------------+---------+
-```
-
-This means:
-
-- First run pulls from registry (slow)
-- Subsequent runs copy from local cache (fast)
-- No Docker Hub rate limits after initial pull
-- `incus-compose down` only removes project images, cache persists
-
-For a technical background about images see
-[architecture/client/image.md](../developer/client/image.md)
-
-The cache project is created automatically on first use.
 
 ## Next Steps
 
-- [Terminology](../terminology.md) - Compose vs Incus vs incus-compose terms
-- [CLI Reference](../cli-reference/index.md)
-- [Builds](../builds.md)
-- [Compose Compatibility](../compose-compatibility/index.md) - What features are
-  supported
-- [Health Checking](../healthd.md) - Healthchecks and restart policies
-- [Environment Variables](../environment-variables.md) - How env vars work
-- [Air-gapped](../air-gapped.md) - Pull once connected, run disconnected
-- [Why Incus?](../why-incus.md) - Benefits over Docker
+- [Compose Compatibility](../compose-compatibility/index.md) - what is
+  supported, and what works a little differently
+- [Extras](../extras.md) - what Incus adds
+- [CLI Reference](../cli-reference/index.md) - all commands
+- [Terminology](../terminology.md) - the words of Compose, Incus and
+  incus-compose
+- [Why Incus?](../why-incus.md) - when it is a good choice

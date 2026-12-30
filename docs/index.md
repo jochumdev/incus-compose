@@ -8,13 +8,10 @@ as an escape hatch when you need more than the Compose spec covers.
 services:
   db:
     image: docker.io/postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: example
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
-    deploy:
-      resources:
-        limits:
-          cpus: "2"
-          memory: 2G
 
   web:
     image: docker.io/nginx:alpine
@@ -30,7 +27,7 @@ services:
 ```
 
 ```bash
-incus-compose up
+incus-compose up -d
 ```
 
 A plain compose file, running unchanged.
@@ -40,143 +37,106 @@ flowchart LR
     subgraph F["your files"]
         direction TB
         CY[compose.yaml]
-        CI["compose.incus.yaml<br/>optional Incus overrides"]
+        CI["compose.incus.yaml<br/>optional Incus settings"]
         DE[.env]
     end
 
     F --> IC[incus-compose]
     IC --> P
 
-    subgraph P["one Incus project per compose project"]
+    subgraph P["one Incus project per stack"]
         direction TB
-        IMG["images<br/>copied from the shared cache"]
-        NET["bridge networks<br/>real IPs and DNS"]
-        VOL["storage volumes<br/>UID/GID shifted"]
         INST["instances<br/>web-1, db-1, ..."]
-        HD["ic-healthd<br/>healthchecks and restarts"]
+        NET["networks<br/>an IP per instance"]
+        VOL["storage volumes"]
     end
+
+    subgraph G["shared by all stacks"]
+        direction TB
+        HD["ic-healthd<br/>health checks and restarts"]
+        DNS["ic-dns<br/>service names"]
+        IMG["image cache"]
+    end
+
+    G --> P
 ```
 
-New to Incus? See [Why Incus?](why-incus.md) for what the platform brings over a
-classic OCI engine setup.
+New to Incus? [Why Incus?](why-incus.md) explains what it brings and which tasks
+`incus-compose` fits.
 
 ## Demos
 
-- [backup in action](https://asciinema.org/a/1263992)
-- [30-service dependency graph, 30 parallel workers](https://asciinema.org/a/1260145)
-- [Immich - a full photo-management stack](https://asciinema.org/a/1259458)
+- [Backup in action](https://asciinema.org/a/1263992)
+- [30 services with dependencies, started by 30 parallel workers](https://asciinema.org/a/1260145)
+- [Immich, a full photo management stack](https://asciinema.org/a/1259458)
 
 ## Features
 
-### Drop-in
-
-All the commands you know - parsing via compose-go with `.env` interpolation,
-profiles, `depends_on`, secrets, and configs. See the
-[CLI reference](cli-reference/index.md) and the
-[compatibility matrix](compose-compatibility/index.md).
-
-### Operable
-
-Health checks, restart policies, and `depends_on: service_healthy` ordering via
-the `ic-healthd` sidecar; scaling with `up --scale`; project isolation; live
-progress for pulls and lifecycle. See [Health Checking](healthd.md).
-
-### Fast images
-
-OCI pulls from any registry, a two-stage cache that survives `down`/`up` and
-dodges rate limits, and local builds via Podman/Docker. See [Builds](builds.md).
-
-### Air-gapped ready
-
-`pull` is the only command that needs a registry, so a project pulls on a
-connected machine and runs on a disconnected one; `--pull never` makes that a
-guarantee rather than a hope, and the sidecar and one-off helper images point at
-your own mirror like any other. See
-[Air-gapped and Proxied Installs](air-gapped.md).
-
-### Real networking
-
-Bridge networks with static IPs, port publishing via proxy devices or kernel
-NAT, volumes with UID/GID shifting, seeded bind mounts, and per-volume pool
-placement. OVN networks and network ACLs require Incus 7.5+ or 7.0.2 LTS due to
-networking and ACL bugfixes; earlier versions automatically fall back to bridge
-networks.
-
-### Incus-native when you want it
-
-Every instance, network, and volume option passes straight through via
-`x-incus`; `x-incus-compose` adds devices (GPU, USB, raw disk), project-wide
-resource limits, and healthd tuning. See [Extras](extras.md).
-
-### Extensions
-
-`incus-compose backup` snapshots a project's data volumes into a backup
-project - create, list, verify, restore, and prune - so a stack's state survives
-the project itself, and `incus-compose port-forward` forwards a local TCP port
-into an instance, published or not. See
-[backup](cli-reference/extensions/backup.md) and
-[port-forward](cli-reference/extensions/index.md#port-forward).
+- **Drop-in.** The commands you know, `.env` files, profiles, `depends_on`,
+  secrets and configs, read by
+  [compose-go](https://github.com/compose-spec/compose-go), the library
+  `docker compose` uses too. See the [CLI reference](cli-reference/index.md) and
+  the [compatibility matrix](compose-compatibility/index.md).
+- **Health checks and restarts**, including `depends_on: service_healthy`. See
+  [Health Checking](healthd.md).
+- **Made for remote servers.** Run the same file on
+  [several servers, from any client](why-incus.md#one-compose-file-many-servers-any-client).
+  [`port-forward`](cli-reference/extensions/index.md#port-forward) reaches ports
+  you never published.
+- **Images** from any OCI registry, cached on the server for all stacks, or
+  [built](builds.md) with `buildah`, `podman` or `docker`.
+- **Networking and storage.**
+  [Bridge and OVN networks](compose-compatibility/networks.md) with static IPs
+  and ACLs, and [volumes](compose-compatibility/volumes.md) on the storage pool
+  you choose.
+- **Backups.** [`backup`](cli-reference/extensions/backup.md) keeps restore
+  points of your named volumes.
+- **Air-gapped.** After one `pull`, `up --pull never` runs without a registry.
+  See [Air-gapped and Proxied Installs](air-gapped.md).
+- **All of Incus.** `x-incus` passes any project, instance, network or volume
+  option through, and `x-incus-compose` attaches devices such as GPUs, USB and
+  raw disks. See [Extras](extras.md).
 
 ## Quick Start
 
-Requires Incus 7.0.2 (LTS, unreleased) or 7.5+ (unreleased) for full feature
-support including OVN and ACLs (earlier Incus releases fall back to bridge
-networking due to networking and ACL bugfixes), `buildah`, `podman` or `docker`
-for image building and an Incus https remote (needed for healthchecking) with
-OCI registries added. See [Getting Started](getting-started/index.md) for the
-full setup walkthrough.
+You need Incus 7.5 or newer, or 7.0.2 LTS,
+[listening on the network](getting-started/index.md#incus-must-listen-on-the-network-required).
+[Getting Started](getting-started/index.md) walks you through the setup.
 
-## Install the latest release:
+### Install
 
 ```bash
 curl -sSfL https://raw.githubusercontent.com/lxc/incus-compose/main/install.sh | sh -s -- -b ~/.local/bin
 ```
 
-Or grab a prebuilt archive from the
-[Releases Page](https://github.com/lxc/incus-compose/releases).
+Other ways to get it:
 
-On Arch Linux, install
-[incus-compose-bin](https://aur.archlinux.org/packages/incus-compose-bin) (or
-[incus-compose-git](https://aur.archlinux.org/packages/incus-compose-git) for
-builds from `main`) from the AUR.
+- **Archives:** [Releases page](https://github.com/lxc/incus-compose/releases)
+- **Arch Linux:**
+  [incus-compose-bin](https://aur.archlinux.org/packages/incus-compose-bin), or
+  [incus-compose-git](https://aur.archlinux.org/packages/incus-compose-git) for
+  builds from `main`
+- **macOS:** `brew install tallica/tap/incus-compose`
+  ([details](https://discuss.linuxcontainers.org/t/lazyincus-a-lazydocker-style-terminal-ui-for-incus/27283))
+- **Windows:** [Installing on Windows](getting-started/windows.md)
 
-On Mac you may use `brew install tallica/tap/incus-compose` see:
-https://discuss.linuxcontainers.org/t/lazyincus-a-lazydocker-style-terminal-ui-for-incus/27283
-.
+### Run
 
-Then point it at your existing `compose.yaml`:
+Next to your `compose.yaml`:
 
 ```bash
-# Start services
-incus-compose up -d
-
-# View logs
-incus-compose logs -f
-
-# List running services
-incus-compose list
-
-# Stop and remove
-incus-compose down
+incus-compose up -d     # create and start
+incus-compose ps        # list the instances
+incus-compose logs -f   # follow the logs
+incus-compose down      # stop and remove, volumes stay
 ```
 
-## Support and community
+## Community
 
-The following channels are available for questions and discussion around
-incus-compose.
-
-### Bug reports
-
-You can file bug reports and feature requests at:
-[`https://github.com/lxc/incus-compose/issues/new`](https://github.com/lxc/incus-compose/issues/new)
-
-### Community support
-
-Community support is handled at:
-[`https://discuss.linuxcontainers.org`](https://discuss.linuxcontainers.org)
-
-## Contributing
-
-Fixes and new features are greatly appreciated. Make sure to read our
-[contributing guidelines](https://github.com/lxc/incus-compose/blob/main/CONTRIBUTING.md)
-first!
+- **Questions and discussion:**
+  [discuss.linuxcontainers.org](https://discuss.linuxcontainers.org)
+- **Bugs and feature requests:**
+  [GitHub issues](https://github.com/lxc/incus-compose/issues/new)
+- **Fixes and new features** are welcome. Please read the
+  [contributing guidelines](https://github.com/lxc/incus-compose/blob/main/CONTRIBUTING.md)
+  first.

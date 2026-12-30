@@ -3,72 +3,60 @@
 The Compose spec covers what is portable across engines. Everything Incus can do
 beyond it is reachable from the same compose file, through three escape hatches:
 
-- **`compose.incus.yaml`** - an override file loaded automatically, so the
-  upstream `compose.yaml` stays untouched.
-- **`x-incus`** - passes any Incus config key straight through to the instance,
-  network or volume it sits on. incus-compose does not interpret these.
-- **`x-incus-compose`** - features incus-compose implements itself: custom
-  builders, devices, volume placement and seeding, backups, healthd, networks
-  and ACLs, and DNS.
+- **`compose.incus.yaml`** - the companion to `compose.yaml` for Incus settings,
+  loaded automatically, so the upstream file stays untouched.
+- **`x-incus`** - passes any Incus config key straight through to the project,
+  instance, network or volume it sits on.
+- **`x-incus-compose`** - features incus-compose implements itself, such as
+  devices, storage pools, seeding, backups, network ACLs and the sidecars.
 
 For what the Compose spec itself supports, see
 [Compose Compatibility](compose-compatibility/index.md).
 
 ## The Incus override file
 
-If a `compose.incus.yaml` file exists next to the selected `compose.yaml`,
-incus-compose loads it automatically as an additional Compose file. Use it for
-Incus-specific overrides while keeping the upstream Docker Compose file
-unchanged.
-
-```text
-compose.yaml
-compose.incus.yaml
-```
-
-Example `compose.incus.yaml`:
+A `compose.incus.yaml` next to your `compose.yaml` is loaded automatically and
+merged on top of it. `docker compose` does not read it, so the same directory
+works with both.
 
 ```yaml
+# compose.incus.yaml
 services:
   web:
-    ports: !reset []
+    ports: !reset [] # clears the list from compose.yaml
     x-incus:
       limits.memory: 512MiB
 
 networks:
   default:
     x-incus:
-      ipv4.address: 10.100.0.2/24
-      ipv4.gateway: 10.100.0.1
+      ipv4.address: 10.100.0.1/24
 ```
 
-Running with the base file also applies the Incus override when present:
+Every file you name with `-f` can have such a companion. The companions are
+merged after all the named files:
 
 ```bash
-incus-compose -f compose.yaml up
+incus-compose -f compose.yaml -f compose.dev.yaml up -d
+# compose.yaml, compose.dev.yaml, compose.incus.yaml, compose.dev.incus.yaml
 ```
 
-The override file follows normal Compose merge rules. For example, `!reset []`
-clears a list from the base file.
+So `compose.incus.yaml` wins over `compose.dev.yaml`. To change for dev what it
+sets, use `compose.dev.incus.yaml`.
 
 ## Per-remote pre and post files
 
-You can define per-remote defaults and overrides in your platform's user
-configuration directory (`~/.config/incus-compose/` on Linux,
-`~/Library/Application Support/incus-compose/` on macOS,
-`%LOCALAPPDATA%\incus-compose\` on Windows, or `$INCUS_COMPOSE_CONFIG_DIR`):
+Settings that belong to a server, not to a project, go into your user
+configuration directory, named after the Incus remote:
 
-- `<remote>_pre.yaml` - loaded **before** the project's `compose.yaml` (provides
-  defaults for `ic-healthd`, `ic-dns`, `x-incus`, etc.).
-- `<remote>_post.yaml` - loaded **after** the project's `compose.yaml` and
-  `compose.incus.yaml` (overrides project settings).
-
-Example `~/.config/incus-compose/local_pre.yaml`:
+- `<remote>_pre.yaml` is merged **before** the project's files, for defaults.
+- `<remote>_post.yaml` is merged **after** them, companions included, to
+  override.
 
 ```yaml
+# ~/.config/incus-compose/homeserver_pre.yaml
 x-incus-compose:
   healthd:
-    scope: global
     workers: 8
   dns:
     forwarders:
@@ -76,16 +64,33 @@ x-incus-compose:
       - 9.9.9.9:53
 ```
 
+The directory is `~/.config/incus-compose/` on Linux,
+`~/Library/Application Support/incus-compose/` on macOS,
+`%LOCALAPPDATA%\incus-compose\` on Windows, or `$INCUS_COMPOSE_CONFIG_DIR`.
+
 ## x-incus
 
-`x-incus` keys are passed verbatim to Incus and never interpreted by
-incus-compose, so any option Incus accepts works the day Incus adds it.
+`x-incus` keys go to Incus as they are, so an option Incus adds works the day it
+is released.
+
+### Projects
+
+At the top level of the file, for any
+[project option](https://linuxcontainers.org/incus/docs/main/reference/projects/):
+
+```yaml
+x-incus:
+  limits.cpu: "4"
+  limits.memory: 8GiB
+```
+
+With `restricted: "true"`, Incus refuses low-level keys such as `raw.lxc` and
+`raw.idmap` in the `x-incus` of the project's instances.
 
 ### Instances
 
-Any Incus instance config key can be set via the `x-incus` extension block on a
-service definition. Keys are passed verbatim to the Incus instance config on
-creation.
+On a service, for any
+[instance option](https://linuxcontainers.org/incus/docs/main/reference/instance_options/):
 
 ```yaml
 services:
@@ -94,18 +99,15 @@ services:
     x-incus:
       limits.memory: 512MiB
       limits.cpu: "2"
-      security.privileged: "true"
+      boot.autostart: "true"
 ```
-
-Any
-[Incus instance option](https://linuxcontainers.org/incus/docs/main/reference/instance_options/)
-is accepted.
 
 ### Networks
 
-Any Incus network config key can be set via the `x-incus` extension block on a
-network definition. Keys are passed verbatim to the Incus network config on
-creation.
+On a network, for any
+[bridge](https://linuxcontainers.org/incus/docs/main/reference/network_bridge/)
+or [OVN](https://linuxcontainers.org/incus/docs/main/reference/network_ovn/)
+option:
 
 ```yaml
 networks:
@@ -116,27 +118,17 @@ networks:
       ipv4.dhcp.ranges: 10.100.0.100-10.100.0.200
 ```
 
-Any
-[Incus bridge network option](https://linuxcontainers.org/incus/docs/main/reference/network_bridge/)
-is accepted.
-
 ### Volumes
 
-Any Incus storage volume config key can be set via the `x-incus` extension block
-on a volume definition. Keys are passed verbatim to the Incus volume config on
-creation.
+On a named volume, for any
+[storage volume option](https://linuxcontainers.org/incus/docs/main/reference/storage_volumes/):
 
 ```yaml
 volumes:
   data:
     x-incus:
       size: 10GiB
-      block.filesystem: ext4
 ```
-
-Any
-[Incus storage volume option](https://linuxcontainers.org/incus/docs/main/reference/storage_volumes/)
-is accepted.
 
 The `x-incus` block also works inline on a volume entry, which is the only way
 to set options on a **bind mount** (a bind's source is a path, not a named
@@ -160,7 +152,7 @@ for `security.shifted`.
 
 ## x-incus-compose
 
-These are implemented by incus-compose itself rather than passed through.
+Features that incus-compose implements itself.
 
 ### Build
 
@@ -421,80 +413,69 @@ one member; its rules are ignored with a warning. On a standalone server they
 have no effect. A [`run`](cli-reference/exec-run-and-cp.md) one-off ignores the
 rules of its service.
 
+### Incus profiles
+
+`x-incus-compose.profiles` sets the
+[Incus profiles](https://linuxcontainers.org/incus/docs/main/profiles/) of a
+service's instances. It is the full list, as with `incus launch --profile`, so
+include `default` if you want to keep it:
+
+```yaml
+services:
+  web:
+    image: docker.io/nginx:alpine
+    x-incus-compose:
+      profiles:
+        - default
+        - monitoring
+```
+
+These have nothing to do with Compose `profiles:`, which select the services to
+start.
+
 ### Backup
 
-Configure `incus-compose backup` with the top-level `x-incus-compose.backup`
-extension:
+`incus-compose backup` works without any configuration. These settings are
+optional:
 
 ```yaml
 x-incus-compose:
   backup:
     pool: hdd
-
-services:
-  app:
-    image: docker.io/nginx:alpine
-    volumes:
-      - data:/var/lib/app
-
-volumes:
-  data:
 ```
 
-| Key           | Description                                                                                                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `pool`        | Storage pool the backup copies live in. Defaults to the client's default pool; a separate disk is what makes them useful. |
-| `meta_volume` | Volume holding the manifests and the locks. Defaults to `ic-backup-manifest`.                                             |
+| Key           | Default              | Description                                                        |
+| ------------- | -------------------- | ------------------------------------------------------------------ |
+| `pool`        | the default pool     | Storage pool of the copies. They are worth most on a separate disk |
+| `meta_volume` | `ic-backup-manifest` | Volume that holds the manifests and the locks                      |
 
-The key only has to be present, so an empty `backup:` is enough to opt in. See
-[CLI Reference - backup](cli-reference/extensions/backup.md) for the commands.
+See [backup](cli-reference/extensions/backup.md) for the commands.
 
 ### Healthd
 
-Configure the ic-healthd sidecar with the top-level `x-incus-compose.healthd`
-extension:
+Settings of the [ic-healthd](healthd.md) sidecar:
 
 ```yaml
 x-incus-compose:
   healthd:
-    scope: global
-    incus: https://:8443
-    network: :default
-    workers: 128
-    restart-workers: 32
+    scope: project
     x-incus:
-      limits.cpu: 2
-      limits.memory: 256MiB
-
-services:
-  web:
-    image: docker.io/nginx:alpine
+      limits.memory: 512MiB
 ```
 
-| Key               | Description                                                                                                                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scope`           | `global` (one shared daemon in the Incus `incus-compose` project, the default) or `project` (a sidecar of this project's own). Loses to a scope the Incus project already carries. |
-| `incus`           | The Incus API URL healthd connects to. Defaults to the bridge gateway and the connection's port.                                                                                   |
-| `network`         | `<project>:<network>` for a managed network, or a plain bridge name. Defaults to the bridge of the project the daemon runs in.                                                     |
-| `workers`         | Health checks the daemon runs at once, over every project it watches. Default 128.                                                                                                 |
-| `restart-workers` | Restarts it runs at once, over every project it watches. Default 32.                                                                                                               |
-| `x-incus`         | Raw Incus instance config for the sidecar, e.g. `limits.*`.                                                                                                                        |
-| `external`        | Use a healthd you run yourself; incus-compose neither creates nor looks one up.                                                                                                    |
+| Key               | Default                     | Description                                                                                                                                             |
+| ----------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope`           | `global`                    | `global` shares one daemon, `project` gives this project its own. A [scope the Incus project already carries](healthd.md#changing-the-scope-later) wins |
+| `incus`           | detected                    | URL the daemon reaches Incus at, see [Network Configuration](healthd.md#network-configuration)                                                          |
+| `network`         | a bridge of its own project | `<project>:<network>` for a managed network, or the name of a bridge                                                                                    |
+| `workers`         | `128`                       | How many checks run at once, over all projects the daemon watches                                                                                       |
+| `restart-workers` | `32`                        | How many restarts run at once                                                                                                                           |
+| `x-incus`         | -                           | Raw Incus instance config for the sidecar, see [Sizing](healthd.md#sizing-the-sidecar)                                                                  |
+| `external`        | `false`                     | Use [a daemon you run yourself](healthd.md#using-your-own-healthd)                                                                                      |
 
-`scope`, `incus` and `network` are also `--healthd-scope`, `--healthd-incus` and
-`--healthd-network` on the CLI, which override the compose file. See
-[Health Checking - Scope](healthd.md#scope-one-daemon-or-one-per-project) and
-[Network Configuration](healthd.md#network-configuration).
-
-With `scope: global` the daemon is shared, so the first project to bring it up
-supplies `incus`, `workers`, `restart-workers` and `x-incus`; a later project
-asking for something different is warned and ignored.
-
-When this option is set, incus-compose does not create compose-managed Incus
-network resources for service network attachments. Instances use the network
-devices provided by the copied profile instead. Service-level static IP
-assignments (`ipv4_address` / `ipv6_address`) are not supported in this mode
-because incus-compose does not create explicit NIC devices.
+`--healthd-scope`, `--healthd-incus` and `--healthd-network` on `up` win over
+the file. The first project that starts the shared daemon decides `incus`,
+`workers`, `restart-workers` and `x-incus` for all.
 
 ### Network
 
@@ -634,45 +615,18 @@ scalar.
 
 _Since: v1.4.0_
 
-_Changed v1.4.3: @ic-dns target. _
+_Changed in v1.4.3_: the `@ic-dns` target.
 
 ### DNS
 
-Configure the ic-dns sidecar with the top-level `x-incus-compose.dns` extension:
+Settings of the [ic-dns](dns.md) sidecar and of the project's zone:
 
 ```yaml
 x-incus-compose:
   dns:
-    disabled: false
-    scope: global
     zone: shop.example.org
-    network: custom-net
-    ipv4_address: 10.0.0.2
-    ipv6_address: fd42::2
-    no_metrics: false
-    allow_transfer:
-      - 192.168.1.0/24
     forwarders:
       - 1.1.1.1
-      - 8.8.8.8
-
-services:
-  web:
-    image: docker.io/nginx:alpine
 ```
 
-| Key              | Description                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `disabled`       | Set to `true` to disable DNS sidecar creation and DNS configuration for the project. Equivalent to `--no-dns` on `up`.                                                                |
-| `scope`          | `global` (one shared daemon in the Incus `incus-compose` project, the default) or `project` (a sidecar dedicated to this project).                                                    |
-| `zone`           | Custom DNS zone domain for the project, replacing the default `<project>.incus`.                                                                                                      |
-| `network`        | Network attachment for the DNS sidecar. Defaults to the project bridge/network.                                                                                                       |
-| `ipv4_address`   | Static IPv4 address assigned to the DNS sidecar instance.                                                                                                                             |
-| `ipv6_address`   | Static IPv6 address assigned to the DNS sidecar instance.                                                                                                                             |
-| `no_metrics`     | Disable Prometheus metrics endpoint on the DNS sidecar.                                                                                                                               |
-| `allow_transfer` | CIDR prefix(es) permitted to perform zone transfers (AXFR/IXFR). Configures `--allow-transfer` on the sidecar and automatically stamps `user.label.dns.transfer=true` on the project. |
-| `transfer`       | Explicitly opt the project zone into transfers (`user.label.dns.transfer=true`) without configuring sidecar CIDRs (useful when sharing a global sidecar).                             |
-| `forwarders`     | Upstream DNS server(s) (`ip`, `ip:port`, or `resolv.conf` path) for external domains. Defaults to the sidecar's `/etc/resolv.conf` when omitted or empty.                             |
-
-See [DNS (ic-dns)](dns.md) for details on split-horizon resolution and DNS
-configuration.
+See [DNS - Configuration](dns.md#configuration) for all keys.
