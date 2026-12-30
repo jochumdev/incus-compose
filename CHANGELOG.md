@@ -11,16 +11,39 @@ final version), and the beta suffix gained a dot (`beta.16`) from beta.16 onward
 for correct semver ordering. Headings below preserve each release's announced
 form.
 
-## [Unreleased]
+## [v1.5.3] - Unreleased
+
+### Added
+
+- `x-incus-compose.dns` accepts `x-incus` for sidecar instance config and
+  `incus` for the Incus URL, matching `x-incus-compose.healthd`. On a cluster
+  this lets `ic-dns` connect through a hostname that resolves to all members.
+  (by @jochumdev)
+- Building an image shows upload progress - percent and bytes sent - while the
+  rootfs streams to Incus, so a build against a remote server no longer sits
+  silent for the whole upload. Builder output renders above the progress block
+  instead of tearing it, in `build` and `up` alike. (by @jochumdev)
+- Seeding a directory bind mount (`x-incus-compose.seed: true`) reports progress
+  like an image upload - percent and bytes copied of the total size - on the
+  volume's line while it runs, in `up`, `start` and `restart` alike. (by
+  @jochumdev)
 
 ### Changed
 
+- Seeded directory bind mounts (`x-incus-compose.seed: true`) are re-seeded on
+  `start` as well as `up`, so `stop`, edit the source directory, `start`
+  refreshes the volume; `restart` re-seeds too. Matching files are overwritten,
+  other files in the volume are left untouched. (by @jochumdev)
 - Published ports with `nat: true` and no host IP now listen on IPv6 as well as
   IPv4, as in Docker. Existing instances change when they are recreated; set
   `host_ip: 0.0.0.0` to stay on IPv4 only. (by @tallica)
 
 ### Fixed
 
+- Replacing `ic-dns` keeps user-set `oci.*` config such as
+  `oci.dns.nameservers`; previously the `oci.` prefix was dropped along with
+  `volatile.` and `image.`, so a static nameserver set for cluster hostname
+  resolution was lost on every `up`. (by @jochumdev)
 - Proxy devices under `x-incus-compose.devices` work again: since v1.5.0 `up`
   failed on them with `bad host port range 0-0`. (by @tallica)
 - `nat: true` works with an IPv6 `host_ip`, and on a port listed after one
@@ -30,6 +53,16 @@ form.
   `up`-created instances. Previously a one-off fell back to the network's
   default resolver, which on OVN networks answers instance names only. (by
   @jochumdev)
+- Replacing `ic-healthd` with a newer image keeps its storage volume, so the
+  sidecar keeps its certificate instead of enrolling a new one and leaving the
+  old one in the trust store. (by @jochumdev)
+- `up` no longer shows a warning for a shared sidecar that is already running;
+  the progress renderer saw `ErrRunning` before the ignore hook could suppress
+  it. (by @jochumdev)
+- `ic-healthd` status no longer stays `stopped` after a second `incus restart`:
+  the event enricher's dedup dropped the second `instance-restarted` event as a
+  duplicate of the first. Lifecycle transitions (started, stopped, restarted,
+  paused, resumed, shutdown) now always pass through. (by @jochumdev)
 
 ## [v1.5.2] - 2026-12-26
 

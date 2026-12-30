@@ -100,7 +100,6 @@ func start(ctx context.Context, p *project.Project, c *client.Client, args start
 	filterArgs := filterResourcesArgs{
 		OnlyServices:     args.Services,
 		WithDependencies: args.WithDeps,
-		ExcludeKinds:     []client.Kind{client.KindStorageVolume},
 	}
 	myResources := filterResources(p, resources, filterArgs)
 

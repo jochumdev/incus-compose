@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -172,6 +173,56 @@ func TestSeededBindMounts(t *testing.T) {
 		err := pollServiceHTTP(ctx, t, pn, compose, "dir-web", "dir-bind-mount-ok", 60*time.Second)
 		require.NoError(t, err)
 	})
+}
+
+func TestSeededBindMountReseedOnStart(t *testing.T) {
+	t.Parallel()
+	testlib.SkipLocal(t)
+
+	pn := t.Name()
+	ctx := t.Context()
+
+	if _, err := client.NewTestClient(ctx); err != nil {
+		t.Skip(err.Error())
+	}
+
+	dir := testlib.WriteTempFiles(t, map[string]string{
+		"html/index.html": "reseed-v1",
+		"compose.yaml": `services:
+  web:
+    image: docker.io/library/busybox:glibc
+    x-incus:
+      limits.cpu: 1
+      oci.entrypoint: sh
+    volumes:
+      - type: bind
+        source: ./html
+        target: /www
+        read_only: true
+        x-incus-compose:
+          seed: true
+`,
+	})
+	compose := filepath.Join(dir, "compose.yaml")
+
+	testlib.CleanupCompose(t, pn, "-f", compose, "down", "--project")
+
+	_, err := testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "up", "--detach", "--no-healthd")
+	require.NoError(t, err)
+
+	err = pollServiceExec(ctx, t, pn, compose, "web", []string{"cat", "/www/index.html"}, "reseed-v1", 60*time.Second)
+	require.NoError(t, err)
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "stop")
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "html", "index.html"), []byte("reseed-v2"), 0o644))
+
+	_, err = testlib.RunCompose(ctx, t, pn, "", nil, "-f", compose, "start")
+	require.NoError(t, err)
+
+	err = pollServiceExec(ctx, t, pn, compose, "web", []string{"cat", "/www/index.html"}, "reseed-v2", 60*time.Second)
+	require.NoError(t, err)
 }
 
 func TestBindMountNoShift(t *testing.T) {

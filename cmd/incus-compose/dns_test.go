@@ -181,7 +181,6 @@ func TestDNSCarriedConfig(t *testing.T) {
 
 	assert.NotContains(t, carried, "volatile.idmap.current")
 	assert.NotContains(t, carried, "image.description")
-	assert.NotContains(t, carried, "oci.cwd")
 	assert.NotContains(t, carried, "user.image_alias")
 	assert.NotContains(t, carried, "environment.INCUS_COMPOSE_DNS_TOKEN")
 	assert.NotContains(t, carried, "environment.DNS_TOKEN")
@@ -191,6 +190,7 @@ func TestDNSCarriedConfig(t *testing.T) {
 	assert.Equal(t, "https://10.0.0.1:8443", carried["environment.INCUS_COMPOSE_DNS_INCUS"])
 	assert.Equal(t, "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90", carried["environment.INCUS_COMPOSE_DNS_SERVER_FINGERPRINT"])
 	assert.Equal(t, "custom-value", carried["custom.key"])
+	assert.Equal(t, "/", carried["oci.cwd"])
 }
 
 func TestDNSSettings(t *testing.T) {

@@ -305,6 +305,7 @@ type XICHealthd struct {
 // XICDNS is the x-incus-compose.dns block.
 type XICDNS struct {
 	Disabled      bool     `mapstructure:"disabled"`
+	Incus         string   `mapstructure:"incus"`
 	Network       string   `mapstructure:"network"`
 	IPv4Address   string   `mapstructure:"ipv4_address"`
 	IPv6Address   string   `mapstructure:"ipv6_address"`
@@ -314,6 +315,9 @@ type XICDNS struct {
 	AllowTransfer []string `mapstructure:"allow_transfer"`
 	Transfer      bool     `mapstructure:"transfer"`
 	Forwarders    []string `mapstructure:"forwarders"`
+
+	// XIncus is Incus instance config for the sidecar, e.g. limits.*.
+	XIncus map[string]string
 }
 
 // DefaultDNSZoneSuffix is the default TLD suffix used when no zone is specified.
@@ -323,7 +327,7 @@ const DefaultDNSZoneSuffix = "incus"
 func New() *Project {
 	return &Project{ClientConfig: XICProject{
 		Healthd: XICHealthd{XIncus: map[string]string{}},
-		DNS:     XICDNS{},
+		DNS:     XICDNS{XIncus: map[string]string{}},
 		Network: XICNetwork{},
 		XIncus:  map[string]string{},
 	}}
@@ -399,16 +403,18 @@ func (p *Project) Load(ctx context.Context, opts ...LoadOption) (*Project, error
 			} `mapstructure:"healthd"`
 
 			DNS struct {
-				Disabled      bool     `mapstructure:"disabled"`
-				Network       string   `mapstructure:"network"`
-				IPv4Address   string   `mapstructure:"ipv4_address"`
-				IPv6Address   string   `mapstructure:"ipv6_address"`
-				NoMetrics     bool     `mapstructure:"no_metrics"`
-				Scope         string   `mapstructure:"scope"`
-				Zone          string   `mapstructure:"zone"`
-				AllowTransfer []string `mapstructure:"allow_transfer"`
-				Transfer      bool     `mapstructure:"transfer"`
-				Forwarders    []string `mapstructure:"forwarders"`
+				Disabled      bool           `mapstructure:"disabled"`
+				Incus         string         `mapstructure:"incus"`
+				Network       string         `mapstructure:"network"`
+				IPv4Address   string         `mapstructure:"ipv4_address"`
+				IPv6Address   string         `mapstructure:"ipv6_address"`
+				NoMetrics     bool           `mapstructure:"no_metrics"`
+				Scope         string         `mapstructure:"scope"`
+				Zone          string         `mapstructure:"zone"`
+				AllowTransfer []string       `mapstructure:"allow_transfer"`
+				Transfer      bool           `mapstructure:"transfer"`
+				Forwarders    []string       `mapstructure:"forwarders"`
+				XIncus        map[string]any `mapstructure:"x-incus"`
 			} `mapstructure:"dns"`
 
 			Network struct {
@@ -441,6 +447,7 @@ func (p *Project) Load(ctx context.Context, opts ...LoadOption) (*Project, error
 			p.ClientConfig.SleepImage = ext.SleepImage
 
 			p.ClientConfig.DNS.Disabled = ext.DNS.Disabled
+			p.ClientConfig.DNS.Incus = ext.DNS.Incus
 			p.ClientConfig.DNS.Network = ext.DNS.Network
 			p.ClientConfig.DNS.IPv4Address = ext.DNS.IPv4Address
 			p.ClientConfig.DNS.IPv6Address = ext.DNS.IPv6Address
@@ -460,6 +467,9 @@ func (p *Project) Load(ctx context.Context, opts ...LoadOption) (*Project, error
 
 			for k, v := range ext.Healthd.XIncus {
 				p.ClientConfig.Healthd.XIncus[k] = fmt.Sprint(v)
+			}
+			for k, v := range ext.DNS.XIncus {
+				p.ClientConfig.DNS.XIncus[k] = fmt.Sprint(v)
 			}
 		}
 
