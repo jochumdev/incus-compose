@@ -23,10 +23,14 @@ import (
 
 func TestBuildMetadataTar(t *testing.T) {
 	t.Parallel()
-	r, err := buildMetadataTar("local/myproject-myservice:latest", "x86_64", nil)
+	r, size, err := buildMetadataTar("local/myproject-myservice:latest", "x86_64", nil)
 	require.NoError(t, err)
 
-	tr := tar.NewReader(r)
+	raw, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(raw)), size)
+
+	tr := tar.NewReader(bytes.NewReader(raw))
 	hdr, err := tr.Next()
 	require.NoError(t, err)
 	require.Equal(t, "metadata.yaml", hdr.Name)
@@ -50,7 +54,7 @@ func TestBuildMetadataTar(t *testing.T) {
 
 func TestBuildMetadataTarWithoutConfigJSON(t *testing.T) {
 	t.Parallel()
-	r, err := buildMetadataTar("test-image", "x86_64", nil)
+	r, _, err := buildMetadataTar("test-image", "x86_64", nil)
 	require.NoError(t, err)
 
 	tr := tar.NewReader(r)
@@ -64,7 +68,7 @@ func TestBuildMetadataTarWithoutConfigJSON(t *testing.T) {
 func TestBuildMetadataTarWithConfigJSON(t *testing.T) {
 	t.Parallel()
 	configJSON := []byte(`{"ociVersion":"1.2.0","process":{"args":["/bin/sh"]}}`)
-	r, err := buildMetadataTar("test-image", "x86_64", configJSON)
+	r, _, err := buildMetadataTar("test-image", "x86_64", configJSON)
 	require.NoError(t, err)
 
 	tr := tar.NewReader(r)

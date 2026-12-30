@@ -39,8 +39,15 @@ func runContainerNix(ctx context.Context, c *Client, cfg *BuildConfig, imageName
 		return nil, err
 	}
 
+	info, err := os.Stat(artifacts.RootfsPath)
+	if err != nil {
+		_ = artifacts.Rootfs.Close()
+		return nil, fmt.Errorf("stating nix2container rootfs: %w", err)
+	}
+
 	return &buildArtifacts{
 		Rootfs:     artifacts.Rootfs,
+		RootfsSize: info.Size(),
 		ConfigJSON: configJSON,
 		Config:     config,
 	}, nil
@@ -130,6 +137,13 @@ func tarBuilder(builder string) builderFunc {
 			return nil, fmt.Errorf("opening external builder rootfs: %w", err)
 		}
 
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(manifest.Rootfs)
+			return nil, fmt.Errorf("stating external builder rootfs: %w", err)
+		}
+
 		var dirToClean string
 		parent := filepath.Dir(manifest.Rootfs)
 		if parent != "" && parent != os.TempDir() && filepath.Dir(parent) == os.TempDir() {
@@ -138,6 +152,7 @@ func tarBuilder(builder string) builderFunc {
 
 		return &buildArtifacts{
 			Rootfs:     &tempFile{File: f, path: manifest.Rootfs, dir: dirToClean},
+			RootfsSize: info.Size(),
 			ConfigJSON: configJSON,
 			Config:     config,
 		}, nil

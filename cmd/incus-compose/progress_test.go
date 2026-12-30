@@ -143,6 +143,29 @@ func TestProgressTTYLogInterleavingAndStopFlush(t *testing.T) {
 	assert.Contains(t, out, "Ensured")
 }
 
+func TestProgressTTYRoutesStdoutOverRenderer(t *testing.T) {
+	t.Parallel()
+
+	buf := &bytes.Buffer{}
+	original := &bytes.Buffer{}
+	c := client.NewOfflineClient(t.Context(), "progress", client.ClientStdout(original))
+	p := newProgressRenderer(buf, "tty", true, "build")
+	p.Start(t.Context(), c)
+
+	// Builder stdout routes over the renderer while it runs.
+	_, err := c.Global().Stdout().Write([]byte("step 1/2\n"))
+	require.NoError(t, err)
+
+	p.Stop(c)
+
+	// And returns to the original writer afterwards.
+	_, err = c.Global().Stdout().Write([]byte("after stop\n"))
+	require.NoError(t, err)
+
+	assert.Contains(t, buf.String(), "step 1/2")
+	assert.Equal(t, "after stop\n", original.String())
+}
+
 func TestProgressTTYPreservesErrorOnStop(t *testing.T) {
 	t.Parallel()
 

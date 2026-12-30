@@ -50,6 +50,12 @@ func newBuildCommand() *cli.Command {
 			}
 			defer c.WarnError(c.Done, "Failure during Client.Done()")
 
+			if !cmd.Root().Bool("debug") {
+				progress := newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor(ctx), "build")
+				progress.Start(ctx, c)
+				defer progress.Stop(c)
+			}
+
 			allResources, err := p.Resources(ctx, c)
 			if err != nil {
 				c.LogError("Getting project resources in reCreate", "error", err)

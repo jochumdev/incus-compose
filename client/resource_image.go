@@ -18,6 +18,7 @@ import (
 	"github.com/avast/retry-go/v5"
 	"github.com/distribution/reference"
 	incusApi "github.com/lxc/incus/v7/shared/api"
+	"github.com/lxc/incus/v7/shared/units"
 	"github.com/pkg/sftp"
 
 	"github.com/lxc/incus-compose/iclient"
@@ -1126,7 +1127,7 @@ func (r *Image) buildImage(ctx context.Context, c *Client, args Options) error {
 	}
 	defer r.client.WarnError(artifacts.Rootfs.Close, "Failure during close")
 
-	meta, err := buildMetadataTar(r.incusName, r.arch, artifacts.ConfigJSON)
+	meta, metaSize, err := buildMetadataTar(r.incusName, r.arch, artifacts.ConfigJSON)
 	if err != nil {
 		return ErrCreate.WithText("building image metadata").Wrap(err)
 	}
@@ -1139,7 +1140,12 @@ func (r *Image) buildImage(ctx context.Context, c *Client, args Options) error {
 		target = imageTarget{conn: r.cache.incus, project: r.cache.incusProject, alias: r.cacheAlias(), logName: "cache"}
 	}
 
-	built, err := r.importBuilt(ctx, args, target, meta, artifacts.Rootfs, artifacts.Config)
+	built, err := r.importBuilt(ctx, args, target, imageUpload{
+		meta:       meta,
+		metaSize:   metaSize,
+		rootfs:     artifacts.Rootfs,
+		rootfsSize: artifacts.RootfsSize,
+	}, artifacts.Config)
 	if err != nil {
 		return err
 	}
@@ -1164,9 +1170,18 @@ type imageTarget struct {
 	logName string
 }
 
+// imageUpload is the payload importBuilt streams to Incus: the metadata and
+// rootfs tar streams and their sizes in bytes, 0 when unknown.
+type imageUpload struct {
+	meta       io.Reader
+	metaSize   int64
+	rootfs     io.Reader
+	rootfsSize int64
+}
+
 // importBuilt imports a built rootfs into the store, holding the per-alias lock
 // for that alone: the builder ran unlocked, so a stuck build blocks nobody else.
-func (r *Image) importBuilt(ctx context.Context, args Options, target imageTarget, meta io.Reader, rootfs io.Reader, ociCfg *ociImageConfig) (*incusApi.ImageAliasesEntry, error) {
+func (r *Image) importBuilt(ctx context.Context, args Options, target imageTarget, upload imageUpload, ociCfg *ociImageConfig) (*incusApi.ImageAliasesEntry, error) {
 	r.client.LogDebug("Taking the image build lock", "resource", r)
 
 	release, err := r.lockStore(ctx)
@@ -1184,12 +1199,25 @@ func (r *Image) importBuilt(ctx context.Context, args Options, target imageTarge
 		}
 	}
 
+	// The upload streams from this process to Incus, so the server-side
+	// operation only exists once the whole body has arrived; count the bytes
+	// here. A rootfs of unknown size makes the total unknown with it.
+	progress := &uploadProgress{
+		interval: 200 * time.Millisecond,
+		report: func(sent, total int64) {
+			r.client.globalClient.emitProgress(ActionEnsure, r, args, uploadEvent(target.logName, sent, total))
+		},
+	}
+	if upload.rootfsSize > 0 {
+		progress.total = upload.metaSize + upload.rootfsSize
+	}
+
 	op, err := target.conn.CreateImage(ctx, target.project, incusApi.ImagesPost{
 		Aliases: []incusApi.ImageAlias{{Name: target.alias}},
 	}, &iclient.ImageCreateArgs{
-		MetaFile:   meta,
+		MetaFile:   progress.Wrap(upload.meta),
 		MetaName:   "metadata.tar",
-		RootfsFile: rootfs,
+		RootfsFile: progress.Wrap(upload.rootfs),
 		RootfsName: "rootfs.tar",
 	})
 	err = r.client.hookOperation(ctx, ActionEnsure, r, args, op, err)
@@ -1216,6 +1244,59 @@ func (r *Image) importBuilt(ctx context.Context, args Options, target imageTarge
 	r.created = true
 
 	return built, nil
+}
+
+// uploadProgress counts the bytes of an image upload and reports through
+// report, at most one event per interval plus one on the terminal read when
+// it moved the count, so the final count is always reported and never
+// twice. Read is called from iclient's multipart copy goroutine, which
+// copies the parts sequentially - one goroutine, so the counter needs no
+// mutex.
+type uploadProgress struct {
+	report   func(sent, total int64)
+	total    int64
+	sent     int64
+	reported int64
+	interval time.Duration
+	last     time.Time
+}
+
+// Wrap returns a reader that counts what it reads into p.
+func (p *uploadProgress) Wrap(r io.Reader) io.Reader {
+	return uploadReader{Reader: r, progress: p}
+}
+
+// uploadReader reports what it reads to progress.
+type uploadReader struct {
+	io.Reader
+	progress *uploadProgress
+}
+
+func (r uploadReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	p := r.progress
+	p.sent += int64(n)
+	if p.sent == p.reported {
+		return n, err
+	}
+	if err != nil || time.Since(p.last) >= p.interval {
+		p.last = time.Now()
+		p.reported = p.sent
+		p.report(p.sent, p.total)
+	}
+	return n, err
+}
+
+// uploadEvent builds the progress event for an upload that has sent sent of
+// total bytes. A total of 0 means the size is unknown and only the bytes are
+// reported.
+func uploadEvent(logName string, sent, total int64) Progress {
+	if total <= 0 {
+		return Progress{Percent: -1, Text: fmt.Sprintf("Uploading to %s: %s", logName, units.GetByteSizeString(sent, 2))}
+	}
+	percent := int(sent * 100 / total)
+	return Progress{Percent: percent, Text: fmt.Sprintf("Uploading to %s: %d%% (%s of %s)", logName, percent,
+		units.GetByteSizeString(sent, 2), units.GetByteSizeString(total, 2))}
 }
 
 // deleteImage removes an image and waits for the removal to land.
