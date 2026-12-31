@@ -21,6 +21,8 @@ incus-compose ls
 `--format json` has the keys of `docker compose ls`: `Name`, `Status` and
 `ConfigFiles`.
 
+_Since v1.5.0_
+
 ## ps
 
 List the instances of the project. [`list`](extensions/index.md#list) shows
@@ -43,6 +45,9 @@ incus-compose ps [SERVICE...]
 [recreated by the next `up`](up-and-down.md#when-an-instance-is-recreated).
 Instances of services that are no longer in the compose file show as `<orphan>`.
 
+_Since v1.0.0_. `(config changed)` since v1.4.0, `PORTS`, `compact` and
+`,noheader` since v1.5.0.
+
 ## config
 
 Check the compose file and print it with everything merged and filled in.
@@ -51,15 +56,17 @@ Check the compose file and print it with everything merged and filled in.
 incus-compose config [SERVICE...]
 ```
 
-| Option                                                            | Description                                                                                       |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `-q`, `--quiet`                                                   | Only check                                                                                        |
-| `--format`                                                        | `yaml` (default) or `json`                                                                        |
-| `-o`, `--output`                                                  | Write to a file                                                                                   |
-| `--services`, `--volumes`, `--networks`, `--profiles`, `--images` | Print only these names, one per line                                                              |
-| `--hash`                                                          | Print the [config hash](up-and-down.md#when-an-instance-is-recreated) of services, `a,b` or `'*'` |
-| `--environment`                                                   | Print the variables used to fill in the file                                                      |
-| `--variables`                                                     | Print the variables the file uses, with their defaults                                            |
+| Option                                                            | Description                                                                                                       |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `-q`, `--quiet`                                                   | Only check                                                                                                        |
+| `--format`                                                        | `yaml` (default) or `json`                                                                                        |
+| `-o`, `--output`                                                  | Write to a file                                                                                                   |
+| `--services`, `--volumes`, `--networks`, `--profiles`, `--images` | Print only these names, one per line                                                                              |
+| `--hash`                                                          | Print the [config hash](up-and-down.md#when-an-instance-is-recreated) of services, `a,b` or `'*'`. _Since v1.4.0_ |
+| `--environment`                                                   | Print the variables used to fill in the file                                                                      |
+| `--variables`                                                     | Print the variables the file uses, with their defaults                                                            |
+
+_Since v1.0.0_
 
 ## logs
 
@@ -72,6 +79,8 @@ incus-compose logs [SERVICE...]
 | Option           | Description  |
 | ---------------- | ------------ |
 | `-f`, `--follow` | Keep reading |
+
+_Since v1.0.0_
 
 ## top
 
@@ -90,7 +99,7 @@ incus-compose top
 This is `incus top` for the project. It always shows all instances, a sidecar of
 the project included.
 
-_Since: v1.3.0_
+_Since v1.3.1_
 
 ## events
 
@@ -112,7 +121,7 @@ incus-compose events --json | jq -r .action
 
 This is `incus monitor` for the project. It always shows all services.
 
-_Since: v1.3.0_
+_Since v1.3.1_
 
 ## port
 
@@ -137,7 +146,7 @@ is also how you find a
 [host port that was picked for you](../compose-compatibility/differences.md#ephemeral-host-ports).
 It works for a stopped instance too.
 
-_Since: v1.3.0_
+_Since v1.3.0_
 
 ## Environment variables
 

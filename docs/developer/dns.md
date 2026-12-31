@@ -136,6 +136,8 @@ When the first full read is published, `dns` raises the event `dns/ready`. What
 yourself, use `ic-dns run` with these flags. Each can also be set as
 `DNS_<NAME>`, for example `DNS_LISTEN`.
 
+_Since v1.4.0_. `--http-token` since v1.5.2.
+
 ### Connecting To Incus
 
 | Flag                   | Variable                               | Default              | Description                                                               |

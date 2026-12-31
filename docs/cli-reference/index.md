@@ -66,27 +66,27 @@ They go before the command. Each has an
 
 **Server**
 
-| Option                  | Description                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `--remote`              | Incus remote to use                                                                                                            |
-| `--server-url`          | HTTPS URL of an Incus server, to connect without a remote. Needs the next three. _Since v1.3.5_                                |
-| `--client-cert-file`    | Client certificate                                                                                                             |
-| `--client-key-file`     | Client key                                                                                                                     |
-| `--server-fingerprint`  | SHA-256 fingerprint of the server's certificate                                                                                |
-| `--storage-pool`        | Storage pool for volumes (default: `detect`)                                                                                   |
-| `--image-cache`         | Incus project for [cached images](#disabling-the-cache) (default: `incus-compose-cache`)                                       |
-| `--global-project`      | Incus project for the shared sidecars, locks and tools (default: `incus-compose`). Give each tenant of a shared server its own |
-| `--allow-remote-mounts` | Allow bind mounts of [paths on a remote server](../extras.md#remote-bind-mounts). _Since v1.3.5_                               |
+| Option                  | Description                                                                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--remote`              | Incus remote to use                                                                                                                            |
+| `--server-url`          | HTTPS URL of an Incus server, to connect without a remote. Needs the next three. _Since v1.3.5_                                                |
+| `--client-cert-file`    | Client certificate                                                                                                                             |
+| `--client-key-file`     | Client key                                                                                                                                     |
+| `--server-fingerprint`  | SHA-256 fingerprint of the server's certificate                                                                                                |
+| `--storage-pool`        | Storage pool for volumes (default: `detect`)                                                                                                   |
+| `--image-cache`         | Incus project for [cached images](#disabling-the-cache) (default: `incus-compose-cache`)                                                       |
+| `--global-project`      | Incus project for the shared sidecars, locks and tools (default: `incus-compose`). Give each tenant of a shared server its own. _Since v1.4.2_ |
+| `--allow-remote-mounts` | Allow bind mounts of [paths on a remote server](../extras.md#remote-bind-mounts). _Since v1.3.5_                                               |
 
 **Output**
 
-| Option       | Description                                                 |
-| ------------ | ----------------------------------------------------------- |
-| `--ansi`     | Colors: `never`, `always`, `auto` (default)                 |
-| `--progress` | Progress: `auto` (default), `tty`, `plain`, `json`, `quiet` |
-| `--debug`    | Debug logging                                               |
-| `--trace`    | Log every event too, implies `--debug`                      |
-| `--workers`  | How many things to do at once (default: `4`)                |
+| Option       | Description                                                                 |
+| ------------ | --------------------------------------------------------------------------- |
+| `--ansi`     | Colors: `never`, `always`, `auto` (default)                                 |
+| `--progress` | Progress: `auto` (default), `tty`, `plain`, `json`, `quiet`. _Since v1.5.0_ |
+| `--debug`    | Debug logging                                                               |
+| `--trace`    | Log every event too, implies `--debug`. _Since v1.2.0_                      |
+| `--workers`  | How many things to do at once (default: `4`)                                |
 
 [`NO_COLOR`](https://no-color.org/) is respected.
 
@@ -143,3 +143,5 @@ source <(incus-compose completion zsh)
 # fish
 incus-compose completion fish > ~/.config/fish/completions/incus-compose.fish
 ```
+
+_Since v1.5.0_

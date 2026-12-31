@@ -12,6 +12,8 @@ Supported:
 - [firewall rules](#network-acls) between networks
 - any Incus option, with [`x-incus`](../extras.md#networks)
 
+_`ipam.config` since v1.3.4_
+
 Not supported: `network_mode` other than `none`, and `driver_opts`.
 
 ## Network Drivers (OVN and Bridge)
@@ -41,6 +43,8 @@ networks:
 
 A project has either OVN networks or bridges, never both.
 
+_Since v1.4.0_
+
 ### Bridges on a server with OVN
 
 > **Warning:** The shared [ic-dns](../dns.md) is on an OVN network there, and a
@@ -63,6 +67,8 @@ With `scope: project`, also set `dns.network` if the project does not use the
 A bridge is created on every online member, but it does not connect them. So a
 service with one replica runs, with its volumes, on the member you are connected
 to. For a project that spans members use OVN.
+
+_Since v1.4.0_
 
 ## External Networks
 
@@ -97,10 +103,8 @@ With the shared ic-dns, incus-compose connects it to an external OVN network,
 and does not change the network otherwise. If that network has an ACL that
 rejects outgoing traffic, allow port 53 (UDP and TCP) to ic-dns there.
 
-_Since: v1.2.0_
-
-_Changed in v1.4.0_: networks of the host. _Changed in v1.4.3_: ic-dns on
-external networks.
+_Since v1.0.0_. `name:` since v1.2.0, `project:network` since v1.3.0, unmanaged
+networks of the host since v1.3.5, ic-dns on external OVN networks since v1.5.0.
 
 ## Automatic DHCP Ranges
 
@@ -116,6 +120,8 @@ static addresses and lets DHCP use the rest:
 
 Set `ipv4.dhcp.ranges` or `ipv6.dhcp.ranges` in `x-incus` to choose the range
 yourself. Networks that exist already are not changed.
+
+_Since v1.0.0_
 
 ## NIC Order
 
@@ -137,6 +143,8 @@ networks:
 ```
 
 The order is set when the instance is created.
+
+_Since v1.4.2_
 
 ## Static IP Assignment
 
@@ -160,6 +168,8 @@ networks:
 ```
 
 A static address is for a service with one replica.
+
+_Since v1.0.0_
 
 ## Internal networks
 
@@ -186,7 +196,7 @@ services:
           gateway: false
 ```
 
-_Since: v1.1.0_
+_Since v1.1.0_. `gateway: false` since v1.2.0.
 
 ## MAC Address
 
@@ -208,6 +218,8 @@ If both are set there, they have to be the same.
 > **Warning:** All replicas get the same address, so use it only for a service
 > with one.
 
+_Since v1.4.2_
+
 ## Network Aliases
 
 `aliases` give a service more names on a network:
@@ -225,7 +237,7 @@ services:
 An alias belongs to one instance. When a service has more, only the first one
 gets it. The name of the service covers all of them.
 
-_Since: v1.1.0_
+_Since v1.1.0_
 
 ## Network ACLs
 
@@ -248,4 +260,4 @@ networks:
 See [Extras - Network ACLs](../extras.md#network-acls) for everything you can
 write there.
 
-_Since: v1.4.0_
+_Since v1.4.0_

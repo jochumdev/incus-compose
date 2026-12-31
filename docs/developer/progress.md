@@ -3,6 +3,8 @@
 How `up`, `down` and `pull` show what is going on. The client reports, and a
 renderer turns that into lines.
 
+_Since v1.5.0_
+
 ```mermaid
 flowchart LR
     subgraph cl["client"]

@@ -83,12 +83,16 @@ stateDiagram-v2
     parked --> starting: started again
 ```
 
+_Since v1.0.0_
+
 ### Restart Without a Test
 
 A `restart:` policy works without a `healthcheck:` too. `ic-healthd` then
 watches whether the instance runs, and starts it again when it stops.
 
 `unless-stopped` leaves an instance alone after `incus-compose stop`.
+
+_Since v1.0.0_
 
 ### Dockerfile HEALTHCHECK
 
@@ -106,7 +110,7 @@ registry cannot be reached, as in an [air-gapped environment](air-gapped.md),
 you get a warning and no check. Declare the check in the compose file if you
 depend on it.
 
-_Since: v1.3.2_. Images cached by an older version carry no check until they are
+_Since v1.3.2_. Images cached by an older version carry no check until they are
 pulled again.
 
 ### Opting a service out
@@ -121,13 +125,15 @@ services:
       user.healthcheck.enabled: "false"
 ```
 
+_Since v1.2.0_. `disable: true` since v1.3.2.
+
 ### Pausing a watched service
 
 A paused instance cannot answer a health check. `incus-compose pause` therefore
 tells `ic-healthd` to leave it alone, its status reads `stopped`, and `unpause`
 puts it back on watch.
 
-_Since: v1.3.0_. After an update from an older version, run
+_Since v1.3.0_. After an update from an older version, run
 `incus-compose healthd up` once.
 
 ## Scope: One Daemon Or One Per Project
@@ -142,6 +148,8 @@ exactly one:
 
 `incus-compose down` removes a sidecar of the project's own. It never touches
 the shared one.
+
+_Since v1.2.0_. Before, every project had a sidecar of its own.
 
 ### Choosing project scope
 
@@ -242,6 +250,8 @@ x-incus-compose:
 `incus-compose healthd up` takes the same two options as `--incus` and
 `--network`.
 
+_Since v1.0.0_
+
 ### `network`
 
 - **Empty (default)** - a bridge of the project the daemon runs in, created if
@@ -315,6 +325,8 @@ project that asks for others gets a warning and is otherwise ignored, so that
 nobody restarts a daemon that others are using. See
 [Changing the daemon's settings](#changing-the-daemons-settings).
 
+_Since v1.2.0_
+
 ## Managing the sidecar
 
 In a project these commands act on the daemon that watches it. Without a compose
@@ -338,6 +350,8 @@ which then waits for projects to opt in with their own `up`.
 that uses it. It lists them and asks first. `--force` skips the question and is
 required without a terminal.
 
+_Since v1.0.0_. Without a compose file since v1.2.0.
+
 ### healthd status
 
 ```text
@@ -351,6 +365,8 @@ IPv6: fd42::100
 | `--format`  | `text`  | `INCUS_COMPOSE_HEALTHD_STATUS_FORMAT`  | `text` or `json`                |
 | `--port`    | `9153`  | `INCUS_COMPOSE_HEALTHD_HTTP_PORT`      | HTTP port to ask the sidecar on |
 | `--metrics` | `false` | `INCUS_COMPOSE_HEALTHD_STATUS_METRICS` | Include the Prometheus metrics  |
+
+_Since v1.3.0_. The addresses and the options since v1.4.0.
 
 ### Changing the daemon's settings
 
@@ -369,6 +385,8 @@ it buries everything else.
 > Recreating the shared daemon pauses health checking for all projects for a few
 > seconds. Leave out `--force` to see which ones, and be asked first.
 
+_`--trace` since v1.2.0_
+
 ### Sidecar Image
 
 The image is `ghcr.io/lxc/incus-compose/ic-healthd:{version}`. Set
@@ -386,6 +404,10 @@ To update the daemon on a server:
 incus-compose self-update
 incus-compose healthd up
 ```
+
+_Since v1.0.0_
+
+_Changed in v1.2.0_: only a newer release replaces the sidecar.
 
 ## Metrics
 
@@ -406,6 +428,10 @@ default; `--metrics=false` disables them.
 | `enricher_instances`                   | gauge     | -                     | Instances held in state.                                                                 |
 | `enricher_sweeps_total`                | counter   | `result`              | Discovery sweeps by result.                                                              |
 | `http_last_event_timestamp_seconds`    | gauge     | -                     | Unix time of the last event on the chain; `0` if none yet.                               |
+
+_Since v1.4.0_. `checker_instance_health`, `checker_check_duration_seconds`,
+`checker_last_check_timestamp_seconds` and `http_last_event_timestamp_seconds`
+since v1.5.2.
 
 Example Prometheus scrape config:
 
@@ -454,6 +480,8 @@ groups:
 `/ready`, pprof). Unset leaves them open. The same token must be set in the
 incus-compose environment so `healthd status` and `up` can reach the sidecar.
 
+_Since v1.5.2_
+
 ## Using Your Own healthd
 
 You can run the daemon yourself and tell incus-compose to use it, with
@@ -471,6 +499,8 @@ switch off what the compose file sets.
 
 [Running the daemon directly](developer/healthd.md#running-the-daemon-directly)
 has its flags, how it chooses what to watch, and how to run it on the host.
+
+_Since v1.0.0_. In the compose file since v1.1.0.
 
 ## Debugging ic-healthd
 

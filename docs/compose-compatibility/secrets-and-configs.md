@@ -39,6 +39,10 @@ Changing the content
 [recreates the instance](../cli-reference/up-and-down.md#when-an-instance-is-recreated)
 on the next `up`.
 
+_Since v1.0.0_. `configs` since v1.1.0.
+
+_Changed in v1.5.2_: changing the content recreates the instance.
+
 ## Overwriting Image Files
 
 A secret or config replaces a file the image has at that path:

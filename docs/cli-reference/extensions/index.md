@@ -27,6 +27,8 @@ incus-compose list [SERVICE...]
 | `--format`     | `table` (default), `compact`, `yaml` or `json`; `,noheader` drops the header |
 | `--no-healthd` | Leave out the ic-healthd sidecar                                             |
 
+_Since v1.0.0_. `compact` and `,noheader` since v1.5.0.
+
 ## port-forward
 
 Forward a local TCP port into an instance. The port does not have to be
@@ -51,7 +53,7 @@ incus-compose port-forward db 5432 0.0.0.0:15432
 IPv6 in square brackets. The command uses your local `incus` client and runs
 until you press Ctrl-C.
 
-_Since: v1.3.0_
+_Since v1.3.0_
 
 ## incus
 
@@ -69,6 +71,8 @@ incus-compose incus config set web-1 limits.memory 512MiB
 incus-compose incus exec web-1 -- bash
 ```
 
+_Since v1.0.0_
+
 ## healthd
 
 Manage the ic-healthd sidecar.
@@ -85,6 +89,8 @@ Manage the ic-healthd sidecar.
 See [Managing the sidecar](../../healthd.md#managing-the-sidecar) for the
 options, and for which sidecar the commands act on.
 
+_Since v1.0.0_. `status` since v1.3.0.
+
 ## dns
 
 Manage the ic-dns sidecar.
@@ -97,6 +103,8 @@ Manage the ic-dns sidecar.
 | `down`     | Stop and remove it, `--force` to do so without asking |
 
 See [DNS](../../dns.md) for the options.
+
+_Since v1.4.0_
 
 ## self-update
 
@@ -123,6 +131,8 @@ gh attestation verify incus-compose_<version>_<os>_<arch>.tar.gz --repo lxc/incu
 ```
 
 Set `GITHUB_TOKEN` if you run into the rate limit of GitHub.
+
+_Since v1.0.0_
 
 _Changed in v1.5.0_: the download is verified.
 

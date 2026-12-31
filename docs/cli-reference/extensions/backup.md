@@ -28,6 +28,8 @@ separate disk.
 Only the first run copies everything. Later ones copy what changed, so the
 copies in the backup project are never deleted.
 
+_Since v1.3.0_
+
 ## backup create
 
 ```
@@ -58,6 +60,8 @@ incus-compose backup list
 and not per restore point, so runs sharing a volume report the same figure, and
 pools that do not track per-volume usage - `dir` among them - report `0B`.
 
+_`compact` and `,noheader` since v1.5.0_
+
 ## backup verify
 
 ```
@@ -75,19 +79,21 @@ against the run: a volume added since reads `not in this backup`, one removed
 reads `no longer in the project`. Exits non-zero if any row is not `ok`, so it
 works from a cron.
 
+_`compact` and `,noheader` since v1.5.0_
+
 ## backup restore
 
 ```
 incus-compose backup restore [TIMESTAMP|NAME] [SERVICE...]
 ```
 
-| Option      | Description                                         |
-| ----------- | --------------------------------------------------- |
-| `--name`    | The argument is the name of a run, not a timestamp  |
-| `--volume`  | Restore only this volume (repeatable)               |
-| `--dry-run` | Print what would be restored and stop               |
-| `--yes`     | Restore without asking; required without a terminal |
-| `--pool`    | Storage pool to restore from                        |
+| Option      | Description                                                        |
+| ----------- | ------------------------------------------------------------------ |
+| `--name`    | The argument is the name of a run, not a timestamp. _Since v1.5.0_ |
+| `--volume`  | Restore only this volume (repeatable)                              |
+| `--dry-run` | Print what would be restored and stop                              |
+| `--yes`     | Restore without asking; required without a terminal                |
+| `--pool`    | Storage pool to restore from                                       |
 
 Restores the newest run unless a timestamp is given, or the named run when
 `--name` is passed. This overwrites live data, so it refuses while any of the

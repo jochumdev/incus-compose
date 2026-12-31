@@ -4,6 +4,8 @@
 `github.com/lxc/incus/v7/client` (Apache-2.0), and everything in this repository
 reaches Incus through it.
 
+_Since v1.3.0_
+
 ## Why A Fork
 
 incus-compose works on many resources in parallel, and the upstream client

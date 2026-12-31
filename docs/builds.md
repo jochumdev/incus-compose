@@ -28,6 +28,8 @@ incus-compose up --no-build      # never build, fail if an image is missing
 `localhost/<service>`, which is
 [shared between projects](#the-cache-key-is-the-image-name), so set one.
 
+_Since v1.0.0_
+
 ## Choosing the builder
 
 The first match wins:
@@ -44,6 +46,9 @@ INCUS_COMPOSE_UP_BUILDER=docker incus-compose up --build
 ```
 
 If there is none, the services with `build:` fail with an error.
+
+_Since v1.0.0_. `buildah` since v1.1.0, `build.x-incus-compose.builder` since
+v1.4.0.
 
 ## Image Caching
 
@@ -67,7 +72,7 @@ run an image that someone else built.
 > rebuild, because the image name stays the same. Pass `--build`, or bump the
 > tag in `image:`. `docker compose` works the same way.
 
-_Since: v1.2.0-rc.2_
+_Since v1.2.0_
 
 ### The cache key is the image name
 
@@ -99,7 +104,7 @@ services:
 
 `--image-cache ""` does the same for all images.
 
-_Since: v1.1.0_
+_Since v1.1.0_
 
 ## Reusing a built image across projects
 
@@ -128,7 +133,7 @@ when a missing image should be an error instead of a build.
 Use a new tag (`:v2`) when the content changes. Projects that already hold a
 copy of `:v1` do not notice when it is replaced in the cache.
 
-_Since: v1.1.0_
+_Since v1.1.0_
 
 ## up build behavior
 
@@ -204,11 +209,15 @@ on the old one until `--recreate` was passed too.
 | service `platform`  | Used as the build platform when `build.platforms` is not set.                                                                                                                                                                                                                                   |
 | `x-incus-compose`   | Custom builder configuration (`builder` and `args`); see [Custom Builders and nix2container](#custom-builders-and-nix2container).                                                                                                                                                               |
 
+_Changed in v1.5.0_: a `Containerfile` is found without `dockerfile`.
+
 ## Custom Builders and nix2container
 
 Set `x-incus-compose` inside a service's `build:` block to build an image with
 `nix2container` or an external builder binary instead of a Dockerfile builder.
 When `builder` is set and `context` is omitted, `context` defaults to `.`.
+
+_Since v1.4.0_
 
 ### Built-in `nix2container` builder
 
@@ -263,6 +272,9 @@ services:
 
 `--refresh` skips Nix's download cache, which otherwise reuses a branch lookup
 for an hour.
+
+_Changed in v1.5.3_: further `args` are passed to `nix build`. Before, they were
+ignored.
 
 ### External custom builders
 
