@@ -107,7 +107,7 @@ func NewConnection(info *ConfigRemoteInfo) (*Connection, error) {
 	}
 
 	if expectedFingerprint != "" {
-		tlsConfig.InsecureSkipVerify = true
+		tlsConfig.InsecureSkipVerify = true //nolint:gosec // VerifyConnection below pins the certificate by its fingerprint
 		tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {
 				return errors.New("no certificate presented by server")
