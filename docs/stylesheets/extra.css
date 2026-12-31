@@ -51,3 +51,8 @@
 .md-header {
   border-bottom: 0.15rem solid #dd4814;
 }
+
+[data-md-color-scheme="slate"] .md-typeset :is(h1, h2) {
+  color: var(--md-default-fg-color);
+  font-weight: 400;
+}
