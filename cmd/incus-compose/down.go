@@ -339,6 +339,11 @@ func newDownCommand() *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			scale, err := parseScale(cmd.StringSlice("scale"))
+			if err != nil {
+				return err
+			}
+
 			globalClient, err := clientFromContext(ctx)
 			if err != nil {
 				return err
@@ -422,7 +427,7 @@ func newDownCommand() *cli.Command {
 				Services:      cmd.Args().Slice(),
 				Workers:       cmd.Root().Int("workers"),
 				Debug:         cmd.Root().Bool("debug"),
-				Scale:         parseScale(cmd.StringSlice("scale")),
+				Scale:         scale,
 				Writer:        cmd.Root().ErrWriter,
 				Reverse:       true,
 				NoHealthd:     !usesHealthd,

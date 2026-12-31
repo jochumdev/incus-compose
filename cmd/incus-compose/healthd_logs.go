@@ -23,6 +23,7 @@ func newHealthdLogsCommand() *cli.Command {
 				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_LOGS_FOLLOW"),
 			},
 		},
+		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			globalClient, err := clientFromContext(ctx)
 			if err != nil {

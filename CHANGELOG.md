@@ -27,6 +27,10 @@ form.
   like an image upload - percent and bytes copied of the total size - on the
   volume's line while it runs, in `up`, `start` and `restart` alike. (by
   @jochumdev)
+- The `nix2container` builder passes `args` after the flake target to
+  `nix build`; previously they were ignored. With `--refresh` and
+  `--override-input` a build follows the latest commit of an input without a
+  `flake.lock` update. (by @jochumdev)
 
 ### Changed
 
@@ -46,12 +50,40 @@ form.
 
 ### Fixed
 
+- `ic-healthd` no longer stops checking for good, or hangs on shutdown, when
+  many instance events and check results arrive at once. (by @jochumdev)
+- Failures are shown as errors in the progress output, no longer as warnings.
+  (by @jochumdev)
+- When an action fails for several reasons, all of them are reported, also when
+  one is expected: `down` on a cluster hid a volume it could not delete on one
+  member when the volume was still in use on another. (by @jochumdev)
+- A failed `pre_start` or `post_start` names the service and the hook. (by
+  @jochumdev)
+- Commands that only look, such as `ps`, `list`, `port` and `logs`, change
+  nothing on the server. `ps` and `list` deleted the replicas `up --scale`
+  added, several wrote missing config, and `logs` created the project. (by
+  @jochumdev)
+- `stop`, `kill`, `start` and `restart` no longer delete the replicas
+  `up --scale` added, unless their own `--scale` names the service. (by
+  @jochumdev)
+- `pause`, `unpause`, `run`, `backup restore` and `--index` on `exec`, `cp` and
+  `port` no longer delete the replicas `up --scale` added beyond the compose
+  file's count. (by @jochumdev)
+- `down` stops the replicas `up --scale` added within `--timeout`, like all
+  others, instead of deleting them up front. (by @jochumdev)
+- `run` no longer fails with "resource is already running" when a dependency is
+  already up. (by @jochumdev)
+- An invalid `--scale` such as `web`, `web=x` or `web=-1` is an error, as in
+  docker compose, instead of being ignored; so is a service the project does not
+  have on `up`. (by @jochumdev)
 - Replacing `ic-dns` keeps user-set `oci.*` config such as
   `oci.dns.nameservers`; previously the `oci.` prefix was dropped along with
   `volatile.` and `image.`, so a static nameserver set for cluster hostname
   resolution was lost on every `up`. (by @jochumdev)
 - Proxy devices under `x-incus-compose.devices` work again: since v1.5.0 `up`
   failed on them with `bad host port range 0-0`. (by @tallica)
+- `backup create` starts the services again when the backup fails, instead of
+  leaving them stopped. (by @jochumdev)
 - `nat: true` works with an IPv6 `host_ip`, and on a port listed after one
   without it; both failed when creating the instance. (by @tallica)
 - `run` one-offs now carry the ic-dns resolver config (`oci.dns.nameservers`,

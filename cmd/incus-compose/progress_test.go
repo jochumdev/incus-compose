@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -46,13 +47,13 @@ func TestProgressPlainLifecycle(t *testing.T) {
 
 	p.markStart(client.ActionEnsure, img)
 	p.handle(client.ActionEnsure, img, client.Options{}, client.Progress{Percent: 42, Text: "42% (3.1MB/s)"})
-	p.markDone(client.ActionEnsure, img, nil)
+	p.markDone(client.ActionEnsure, img, client.Options{}, nil)
 
 	p.markStart(client.ActionStart, inst)
-	p.markDone(client.ActionStart, inst, client.ErrRunning)
+	p.markDone(client.ActionStart, inst, client.Options{}, client.ErrRunning)
 
 	p.markStart(client.ActionStart, db)
-	p.markDone(client.ActionStart, db, assert.AnError)
+	p.markDone(client.ActionStart, db, client.Options{}, assert.AnError)
 
 	p.Stop(c)
 
@@ -76,7 +77,7 @@ func TestProgressJSONLifecycle(t *testing.T) {
 	p.markStart(client.ActionEnsure, img)
 	img.size = 5 * 1024 * 1024
 	p.handle(client.ActionEnsure, img, client.Options{}, client.Progress{Percent: 50, Text: "pulling"})
-	p.markDone(client.ActionEnsure, img, nil)
+	p.markDone(client.ActionEnsure, img, client.Options{}, nil)
 	p.Stop(c)
 
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
@@ -108,7 +109,7 @@ func TestProgressQuietMode(t *testing.T) {
 
 	img := fakeResource{kind: client.KindImage, name: "alpine"}
 	p.markStart(client.ActionEnsure, img)
-	p.markDone(client.ActionEnsure, img, nil)
+	p.markDone(client.ActionEnsure, img, client.Options{}, nil)
 	p.Stop(c)
 
 	assert.Empty(t, buf.String())
@@ -130,7 +131,7 @@ func TestProgressTTYLogInterleavingAndStopFlush(t *testing.T) {
 	_, err := p.proc.Writer().Write([]byte("trailing partial log"))
 	require.NoError(t, err)
 
-	p.markDone(client.ActionEnsure, img, nil)
+	p.markDone(client.ActionEnsure, img, client.Options{}, nil)
 
 	// Stop is idempotent.
 	p.Stop(c)
@@ -176,7 +177,7 @@ func TestProgressTTYPreservesErrorOnStop(t *testing.T) {
 
 	inst := fakeResource{kind: client.KindInstance, name: "web"}
 	p.markStart(client.ActionStart, inst)
-	p.markDone(client.ActionStart, inst, assert.AnError)
+	p.markDone(client.ActionStart, inst, client.Options{}, assert.AnError)
 	p.Stop(c)
 
 	out := buf.String()
@@ -202,4 +203,38 @@ func TestSwapWriterRestores(t *testing.T) {
 
 	assert.Equal(t, "one", first.String())
 	assert.Equal(t, "two", second.String())
+}
+
+func TestProgressSeverity(t *testing.T) {
+	t.Parallel()
+
+	failed := errors.New("disk on fire")
+	inUse := client.ErrVolumeInUse.Wrap(errors.New("used by web-2"))
+
+	for _, tt := range []struct {
+		name   string
+		action client.Action
+		opts   []client.Option
+		err    error
+		want   string
+	}{
+		{name: "a wrapped error", action: client.ActionStart, err: client.ErrOperation.Wrap(failed), want: "Error in an operation: disk on fire"},
+		{name: "a wrapped warning", action: client.ActionDelete, err: inUse, want: "Warning volume still in use: used by web-2"},
+		{name: "an error joined to a warning", action: client.ActionDelete, err: errors.Join(inUse, failed), want: "Error volume still in use: used by web-2"},
+		{name: "a lookup finds nothing", action: client.ActionEnsure, err: client.ErrNotFound.Wrap(failed), want: "Warning resource not found"},
+		{name: "a create finds nothing", action: client.ActionEnsure, opts: []client.Option{client.OptionCreate()}, err: client.ErrNotFound.Wrap(failed), want: "Error resource not found"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			buf := &bytes.Buffer{}
+			c := client.NewOfflineClient(t.Context(), "progress")
+			p := newProgressRenderer(buf, "plain", true, "up")
+			p.Start(t.Context(), c)
+			p.markDone(tt.action, fakeResource{kind: client.KindInstance, name: "web"}, client.NewOptions(tt.opts...), tt.err)
+			p.Stop(c)
+
+			assert.Contains(t, buf.String(), "instance web "+tt.want)
+		})
+	}
 }

@@ -145,6 +145,7 @@ func newPortCommand() *cli.Command {
 				Sources: cli.EnvVars("INCUS_COMPOSE_PORT_PROTOCOL"),
 			},
 		},
+		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			args := cmd.Args().Slice()
 			if len(args) != 2 {

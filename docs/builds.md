@@ -241,6 +241,29 @@ Target architectures (`x86_64` -> `x86_64-linux`, `aarch64` -> `aarch64-linux`)
 are mapped automatically when rewriting flake outputs for the target Incus
 server architecture.
 
+Further `args` are passed to `nix build` as they are. A flake builds the
+revisions in its `flake.lock`; to build the latest commit of an input on every
+build, without changing the lock, override it:
+
+```yaml
+services:
+  site:
+    image: localhost/site:latest
+    build:
+      context: .
+      x-incus-compose:
+        builder: nix2container
+        args:
+          - .#server
+          - --refresh
+          - --override-input
+          - site-src
+          - github:example/site
+```
+
+`--refresh` skips Nix's download cache, which otherwise reuses a branch lookup
+for an hour.
+
 ### External custom builders
 
 Any other `builder` value is resolved as an executable name or path and invoked

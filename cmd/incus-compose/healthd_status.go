@@ -41,6 +41,7 @@ func newHealthdStatusCommand() *cli.Command {
 				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_STATUS_METRICS"),
 			},
 		},
+		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			globalClient, err := clientFromContext(ctx)
 			if err != nil {

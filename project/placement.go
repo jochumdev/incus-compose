@@ -710,8 +710,8 @@ func orderClusterMembers(candidates []incusApi.ClusterMember, preferences []type
 		return sorted
 	}
 
-	spreadKey := strings.TrimSpace(preferences[0].Spread)
-	rest := preferences[1:]
+	spreadKey := strings.TrimSpace(preferences[0].Spread) //nolint:gosec // preferences is not empty, checked above
+	rest := preferences[1:]                               //nolint:gosec // preferences is not empty, checked above
 	if spreadKey == "" {
 		return orderClusterMembers(sorted, rest, preferredServer)
 	}

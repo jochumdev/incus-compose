@@ -3,7 +3,6 @@ name: Test E2E
 on:
   push:
     branches:
-      - main
       - develop
   pull_request:
   workflow_dispatch:
@@ -110,6 +109,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   test-example:
+    # Required checks match on the name, so keep the matrix args out of it.
+    name: test-example (${{ matrix.name }})
     needs: test-e2e
     strategy:
       fail-fast: false

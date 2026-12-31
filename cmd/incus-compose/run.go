@@ -69,6 +69,7 @@ func run(ctx context.Context, p *project.Project, c *client.Client, args runArgs
 	p.Services[args.Service] = service
 
 	c.IgnoreError(client.ActionEnsure, client.ErrNotFound)
+	c.IgnoreError(client.ActionStart, client.ErrRunning)
 
 	volume, entrypoint, err := c.EnsureTools(ctx)
 	if err != nil {

@@ -619,6 +619,10 @@ type ResourcesOptions struct {
 
 	// noPlacement skips cluster placement and volume location scanning (e.g. down, pull).
 	noPlacement bool
+
+	// removeSurplus decides per service whether Ensure deletes the existing
+	// replicas outside the desired count.
+	removeSurplus func(service string) bool
 }
 
 // OneOff is the instance `run` builds from a service, in place of the ones the
@@ -657,6 +661,15 @@ type ResourcesOption func(o *ResourcesOptions)
 func ResourcesScale(scale map[string]int) ResourcesOption {
 	return func(o *ResourcesOptions) {
 		o.Scale = scale
+	}
+}
+
+// ResourcesRemoveSurplus makes Ensure delete the replicas outside the desired count, of every service when none is named.
+func ResourcesRemoveSurplus(services ...string) ResourcesOption {
+	return func(o *ResourcesOptions) {
+		o.removeSurplus = func(service string) bool {
+			return len(services) == 0 || slices.Contains(services, service)
+		}
 	}
 }
 
@@ -761,10 +774,9 @@ func (p *Project) Resources(ctx context.Context, c *client.Client, opts ...Resou
 			desiredNames[instance.IncusName()] = struct{}{}
 		}
 
-		// Discover existing surplus instances for this service (including across
-		// non-contiguous gaps) and mark them for deletion (highest name first)
-		// during Ensure. A one-off is not one of the service's instances, so it
-		// reconciles nothing.
+		// Add the existing surplus instances of this service, highest name first
+		// and including across non-contiguous gaps. A one-off is not one of the
+		// service's instances, so it reconciles nothing.
 		if options.oneOff == nil || options.oneOff.Service != service.Name {
 			var surplusNames []string
 			for _, inst := range existing {
@@ -798,7 +810,9 @@ func (p *Project) Resources(ctx context.Context, c *client.Client, opts ...Resou
 					continue
 				}
 
-				surplus.MarkDelete()
+				if options.removeSurplus != nil && options.removeSurplus(service.Name) {
+					surplus.MarkDelete()
+				}
 				result[service.Name] = append(result[service.Name], surplus)
 			}
 		}

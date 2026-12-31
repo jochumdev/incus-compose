@@ -674,7 +674,7 @@ func (r *Network) Delete(ctx context.Context, opts ...Option) error {
 	if err != nil {
 		// Already gone server side
 		r.client.resources.Remove(r)
-		return r.client.hookAfter(ctx, ActionDelete, r, options, ErrNotFound.Wrap(err))
+		return r.client.hookAfter(ctx, ActionDelete, r, options, ErrNotFound.WithSeverity(SeverityWarn).Wrap(err))
 	}
 
 	conn, err := r.client.GlobalConnection()

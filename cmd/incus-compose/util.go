@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -113,6 +114,11 @@ func serviceInstance(ctx context.Context, c *client.Client, p *project.Project, 
 			instances = append(instances, i)
 		}
 	}
+
+	// Surplus replicas come highest first; shorter names first puts web-2 before web-10.
+	slices.SortStableFunc(instances, func(a, b *client.Instance) int {
+		return cmp.Or(cmp.Compare(len(a.IncusName()), len(b.IncusName())), cmp.Compare(a.IncusName(), b.IncusName()))
+	})
 
 	if len(instances) == 0 {
 		c.LogError("No instance for service", "service", service)

@@ -314,6 +314,21 @@ func newBackupCreateCommand() *cli.Command {
 			startClient := c.Clone()
 
 			if !cmd.Bool("live") {
+				// Deferred so a backup that fails does not leave the services stopped.
+				defer func() {
+					err := start(ctx, p, startClient, startArgs{
+						Services: cmd.Args().Slice(),
+						Timeout:  2 * time.Minute,
+						Workers:  cmd.Root().Int("workers"),
+						Debug:    cmd.Root().Bool("debug"),
+						Writer:   cmd.Root().ErrWriter,
+						Progress: progress,
+					})
+					if err != nil {
+						c.LogWarn("Restarting services after backup", "error", err)
+					}
+				}()
+
 				err = stop(ctx, p, c.Clone(), stopArgs{
 					Services: cmd.Args().Slice(),
 					NoDeps:   true,
@@ -394,24 +409,6 @@ func newBackupCreateCommand() *cli.Command {
 			if err != nil {
 				c.LogError("Failed to write the backup manifest", "error", err)
 				return errLogged.Wrap(err)
-			}
-
-			if !cmd.Bool("live") {
-				err = start(ctx, p, startClient, startArgs{
-					Services: cmd.Args().Slice(),
-					Timeout:  2 * time.Minute,
-					Workers:  cmd.Root().Int("workers"),
-					Debug:    cmd.Root().Bool("debug"),
-					Writer:   cmd.Root().ErrWriter,
-					Progress: progress,
-				})
-				if err != nil {
-					c.LogWarn("Restarting services after backup", "error", err)
-				}
-			}
-
-			if progress != nil {
-				progress.Stop(c)
 			}
 
 			return nil

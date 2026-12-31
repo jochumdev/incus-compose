@@ -197,3 +197,25 @@ func TestWriteRootfs_PathsOnly(t *testing.T) {
 	assert.True(t, foundHello, "expected bin/hello in tar archive")
 	assert.True(t, foundHi, "expected bin/hi symlink in tar archive")
 }
+
+func TestResolveOrBuildTarget_NixArgs(t *testing.T) {
+	dir := t.TempDir()
+	image := filepath.Join(dir, "image.json")
+	require.NoError(t, os.WriteFile(image, []byte("{}"), 0o600))
+
+	calls := filepath.Join(dir, "calls.log")
+	script := "#!/bin/sh\necho \"$*\" > '" + calls + "'\necho '" + image + "'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nix"), []byte(script), 0o700)) //nolint:gosec
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	nixArgs := []string{"--refresh", "--override-input", "src", "github:example/site"}
+	got, err := resolveOrBuildTarget(t.Context(), dir, ".#server", nixArgs, "x86_64-linux", io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, image, got)
+
+	logged, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	assert.Equal(t,
+		"build --no-link --print-out-paths --system x86_64-linux .#server --refresh --override-input src github:example/site\n",
+		string(logged))
+}

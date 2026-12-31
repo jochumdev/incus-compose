@@ -59,6 +59,7 @@ func newPsCommand() *cli.Command {
 				Sources: cli.EnvVars("INCUS_COMPOSE_PS_WITH_DEPS"),
 			},
 		},
+		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			p, c, err := loadProject(ctx, cmd)
 			if err != nil {

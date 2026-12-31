@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"strings"
 	"sync"
 
@@ -86,8 +85,8 @@ func (p *progressRenderer) Attach(c *client.Client) {
 		return herr
 	})
 
-	c.AddHookAfter(func(_ context.Context, action client.Action, r client.Resource, _ client.Options, herr error) error {
-		p.markDone(action, r, herr)
+	c.AddHookAfter(func(_ context.Context, action client.Action, r client.Resource, opts client.Options, herr error) error {
+		p.markDone(action, r, opts, herr)
 		return herr
 	})
 }
@@ -168,7 +167,7 @@ func (p *progressRenderer) markStart(action client.Action, r client.Resource) {
 	})
 }
 
-func (p *progressRenderer) markDone(action client.Action, r client.Resource, err error) {
+func (p *progressRenderer) markDone(action client.Action, r client.Resource, opts client.Options, err error) {
 	p.mu.Lock()
 	if p.stopped {
 		p.mu.Unlock()
@@ -182,16 +181,17 @@ func (p *progressRenderer) markDone(action client.Action, r client.Resource, err
 	}
 
 	if err != nil {
-		var cErr *client.Error
-		if errors.As(err, &cErr) && cErr.Severity() <= slog.LevelWarn {
+		ev.Details = err.Error()
+
+		// An ensure without create only looks, and finding nothing is no failure.
+		lookup := action == client.ActionEnsure && !opts.Create && errors.Is(err, client.ErrNotFound)
+		if lookup || client.Severity(err) <= client.SeverityWarn {
 			ev.Status = progress.Warning
 			ev.Text = "Warning"
-			ev.Details = cErr.Error()
 		} else {
 			p.hasError = true
 			ev.Status = progress.Error
 			ev.Text = "Error"
-			ev.Details = err.Error()
 		}
 	} else {
 		sz, ok := r.(interface{ Size() int64 })
