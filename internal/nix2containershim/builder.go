@@ -38,10 +38,11 @@ func (t *tempRootfs) Close() error {
 }
 
 // Build compiles a Nix target for the specified architecture into rootfs and config artifacts.
-func Build(ctx context.Context, dir, target, arch string, stdout, stderr io.Writer) (*Artifacts, error) {
+// nixArgs are passed to nix build verbatim.
+func Build(ctx context.Context, dir, target string, nixArgs []string, arch string, stdout, stderr io.Writer) (*Artifacts, error) {
 	system := resolveNixSystem(arch)
 
-	jsonPath, err := resolveOrBuildTarget(ctx, dir, target, system, stderr)
+	jsonPath, err := resolveOrBuildTarget(ctx, dir, target, nixArgs, system, stderr)
 	if err != nil {
 		return nil, fmt.Errorf("resolving target %s: %w", target, err)
 	}
@@ -144,7 +145,7 @@ func resolveNixSystem(arch string) string {
 	return ""
 }
 
-func resolveOrBuildTarget(ctx context.Context, dir, target, system string, stderr io.Writer) (string, error) {
+func resolveOrBuildTarget(ctx context.Context, dir, target string, nixArgs []string, system string, stderr io.Writer) (string, error) {
 	cand := target
 	if dir != "" && !filepath.IsAbs(target) {
 		cand = filepath.Join(dir, target)
@@ -159,6 +160,7 @@ func resolveOrBuildTarget(ctx context.Context, dir, target, system string, stder
 		args = append(args, "--system", system)
 	}
 	args = append(args, target)
+	args = append(args, nixArgs...)
 
 	cmd := exec.CommandContext(ctx, "nix", args...) //nolint:gosec
 	if dir != "" {

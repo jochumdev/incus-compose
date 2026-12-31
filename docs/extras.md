@@ -173,7 +173,7 @@ services:
 | Key       | Description                                                                                                    |
 | --------- | -------------------------------------------------------------------------------------------------------------- |
 | `builder` | `nix2container` (built-in in-process builder) or an external builder executable name/path.                     |
-| `args`    | Arguments passed to the builder (for `nix2container`, the first argument is the flake target such as `.#api`). |
+| `args`    | Arguments passed to the builder (for `nix2container`, the first argument is the flake target such as `.#api`, the rest are `nix build` flags). |
 
 See
 [Builds - Custom Builders and nix2container](builds.md#custom-builders-and-nix2container)

@@ -27,6 +27,10 @@ form.
   like an image upload - percent and bytes copied of the total size - on the
   volume's line while it runs, in `up`, `start` and `restart` alike. (by
   @jochumdev)
+- The `nix2container` builder passes `args` after the flake target to
+  `nix build`; previously they were ignored. With `--refresh` and
+  `--override-input` a build follows the latest commit of an input without a
+  `flake.lock` update. (by @jochumdev)
 
 ### Changed
 

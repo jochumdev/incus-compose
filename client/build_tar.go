@@ -26,9 +26,9 @@ func runContainerNix(ctx context.Context, c *Client, cfg *BuildConfig, imageName
 	}
 	target := cfg.CustomBuilderArgs[0]
 
-	c.LogDebug("Executing in-process nix2container builder", "target", target, "arch", arch)
+	c.LogDebug("Executing in-process nix2container builder", "target", target, "args", cfg.CustomBuilderArgs[1:], "arch", arch)
 
-	artifacts, err := nix2containershim.Build(ctx, cfg.Context, target, arch, stdout, stderr)
+	artifacts, err := nix2containershim.Build(ctx, cfg.Context, target, cfg.CustomBuilderArgs[1:], arch, stdout, stderr)
 	if err != nil {
 		return nil, fmt.Errorf("building nix2container target %s: %w", target, err)
 	}
