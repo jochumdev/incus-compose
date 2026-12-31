@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	incusApi "github.com/lxc/incus/v7/shared/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -71,6 +73,12 @@ volumes:
 		require.NoError(t, err)
 		networks, err := conn.GetNetworks(ctx, c.IncusProject())
 		require.NoError(t, err)
+
+		// Networks live in the default project, next to those of parallel tests.
+		networks = slices.DeleteFunc(networks, func(n incusApi.Network) bool {
+			return !strings.HasPrefix(n.Description, "incus-compose: "+c.IncusProject()+":")
+		})
+		require.NotEmpty(t, networks)
 
 		// Incus lists the users in no particular order.
 		for i := range networks {
