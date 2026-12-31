@@ -101,6 +101,11 @@ form.
   the event enricher's dedup dropped the second `instance-restarted` event as a
   duplicate of the first. Lifecycle transitions (started, stopped, restarted,
   paused, resumed, shutdown) now always pass through. (by @jochumdev)
+- `up` waits for `service_healthy` as long as `--dependency-timeout` says:
+  `--timeout` (2m by default) ended the wait earlier, and `0` meant 5m instead
+  of forever. `pre_start` hooks now run after that wait. (by @jochumdev)
+- Reading an instance that is just stopping no longer fails with
+  `Invalid PID -1`. (by @jochumdev)
 
 ## [v1.5.2] - 2026-12-26
 
