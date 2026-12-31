@@ -495,9 +495,7 @@ func newUpCommand() *cli.Command {
 			if buildInfo.Mode != client.BuildAuto || buildInfo.PreferredBuilder != "" {
 				startOptions = append(startOptions, client.OptionBuild(buildInfo))
 			}
-			if cmd.Duration("dependency-timeout") > 0 {
-				startOptions = append(startOptions, client.OptionDependencyTimeout(cmd.Duration("dependency-timeout")))
-			}
+			startOptions = append(startOptions, client.OptionDependencyTimeout(cmd.Duration("dependency-timeout")))
 
 			err = stack.ForAction(client.ActionEnsure).Run(ctx, client.ActionEnsure, startOptions...)
 			if err != nil {

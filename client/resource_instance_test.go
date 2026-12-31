@@ -248,6 +248,35 @@ func TestInstanceEnsureAddsMissingConfigOnly(t *testing.T) {
 	require.NotContains(t, got.Config, ConfigHashKey, "the hash is written at create only, never added to an older instance")
 }
 
+// TestInstanceStartFastExit pins that reading an instance whose main process is
+// just gone does not fail with the "Invalid PID -1" Incus answers then.
+func TestInstanceStartFastExit(t *testing.T) {
+	t.Parallel()
+	skipLocal(t)
+	ctx := t.Context()
+	c := newRandomTestClient(t, "fast-exit-")
+
+	image, err := c.Resource(KindImage, "docker.io/alpine:latest", &ImageConfig{})
+	require.NoError(t, err)
+	inst, err := c.Resource(KindInstance, "fast", &InstanceConfig{
+		Image:      image.Name(),
+		Entrypoint: []string{"true"},
+	})
+	require.NoError(t, err)
+
+	stack := NewStack(c)
+	stack.Add(image, inst)
+	require.NoError(t, stack.ForAction(ActionEnsure).Run(ctx, ActionEnsure, OptionCreate()))
+
+	// One start hits the moment only sometimes.
+	for range 20 {
+		err := RunAction(ctx, inst, ActionStart, OptionNoHealthd())
+		if err != nil {
+			require.NotContains(t, err.Error(), "Invalid PID")
+		}
+	}
+}
+
 // TestInstanceConfigPatchOnlyTouchesNamedKeys pins the semantics
 // SetHealthCheckingStopped relies on.
 func TestInstanceConfigPatchOnlyTouchesNamedKeys(t *testing.T) {

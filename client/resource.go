@@ -42,8 +42,8 @@ type Options struct {
 	// Timeout for actions (0 = default).
 	Timeout time.Duration
 
-	// DependencyTimeout is the max time to wait for dependency health checks.
-	// Falls back to Timeout when zero.
+	// DependencyTimeout is the max time to wait for dependency health checks
+	// (0 = no limit).
 	DependencyTimeout time.Duration
 
 	// Follow enables continuous streaming.
@@ -119,8 +119,7 @@ func OptionTimeout(t time.Duration) Option {
 	}
 }
 
-// OptionDependencyTimeout sets the max time to wait for dependency health checks.
-// Falls back to OptionTimeout when zero.
+// OptionDependencyTimeout sets the max time to wait for dependency health checks (0 = no limit).
 func OptionDependencyTimeout(t time.Duration) Option {
 	return func(o *Options) {
 		o.DependencyTimeout = t

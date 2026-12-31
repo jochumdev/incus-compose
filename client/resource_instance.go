@@ -549,6 +549,23 @@ func (r *Instance) HasState() bool {
 // which is what the event listener does; a non-nil one is filled instead and
 // nothing shared is touched, so a poll cannot rewind what the listener stored.
 func (r *Instance) fetch(ctx context.Context, state *InstanceState) error {
+	// Incus answers "Invalid PID -1" for the state of an instance whose main
+	// process is just gone, and "Stopped" a moment later.
+	return retry.New(
+		retry.Context(ctx),
+		retry.Attempts(20),
+		retry.Delay(250*time.Millisecond),
+		retry.DelayType(retry.FixedDelay),
+		retry.LastErrorOnly(true),
+		retry.RetryIf(func(err error) bool {
+			return strings.Contains(err.Error(), "Invalid PID")
+		}),
+	).Do(func() error {
+		return r.fetchOnce(ctx, state)
+	})
+}
+
+func (r *Instance) fetchOnce(ctx context.Context, state *InstanceState) error {
 	conn, err := r.client.Connection()
 	if err != nil {
 		return err
@@ -1231,6 +1248,14 @@ func (r *Instance) Start(ctx context.Context, opts ...Option) error {
 		}
 	}
 
+	// Outside of startCtx: the dependencies have a timeout of their own.
+	if options.Healthd && !isHealthd {
+		err := r.waitForDependencies(ctx, action, options)
+		if err != nil {
+			return r.client.hookAfter(ctx, action, r, options, err)
+		}
+	}
+
 	startCtx, cancel := context.WithTimeout(ctx, options.Timeout)
 	defer cancel()
 
@@ -1643,16 +1668,13 @@ func (r *Instance) waitForHealthCheck(ctx context.Context) error {
 }
 
 // waitForDependencies blocks until all Config.Dependencies reach their required
-// health status, or until the dependency timeout elapses.
+// health status, or until the dependency timeout elapses; zero means no limit.
 func (r *Instance) waitForDependencies(ctx context.Context, action Action, options Options) error {
 	if len(r.Config.Dependencies) == 0 {
 		return nil
 	}
 
 	dTimeout := options.DependencyTimeout
-	if dTimeout == 0 {
-		dTimeout = options.Timeout
-	}
 
 	for depName, requiredStatus := range r.Config.Dependencies {
 		var (
@@ -1700,15 +1722,6 @@ func (r *Instance) waitForDependencies(ctx context.Context, action Action, optio
 func (r *Instance) start(ctx context.Context, options Options) error {
 	if r.Running() {
 		return nil
-	}
-
-	if options.Healthd {
-		_, isHealthd := r.State().IncusInstance.Config[HealthKeyPrefix+"daemon"]
-		if !isHealthd {
-			if err := r.waitForDependencies(ctx, ActionStart, options); err != nil {
-				return err
-			}
-		}
 	}
 
 	err := r.fetch(ctx, nil)
