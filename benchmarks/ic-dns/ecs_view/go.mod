@@ -6,7 +6,7 @@ require (
 	github.com/coredns/coredns v1.15.0
 	github.com/hashicorp/go-immutable-radix/v2 v2.1.0
 	github.com/lxc/incus-compose v0.0.0
-	github.com/miekg/dns v1.1.74
+	github.com/miekg/dns v1.1.75
 )
 
 require (
