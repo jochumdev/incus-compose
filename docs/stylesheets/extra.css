@@ -1,0 +1,53 @@
+/* Ayu Dark with Incus red (#dd4814, from the containers logo) as the accent. */
+:root {
+  --md-primary-fg-color: #0a0e14;
+  --md-primary-fg-color--light: #131721;
+  --md-primary-fg-color--dark: #01060e;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: #b3b1ad;
+}
+
+[data-md-color-scheme="default"] {
+  --md-accent-fg-color: #dd4814;
+  --md-accent-fg-color--transparent: #dd48141a;
+  /* Darker than the logo red, which is below 4.5:1 on white. */
+  --md-typeset-a-color: #c23d0f;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-accent-fg-color: #ffb454;
+  --md-accent-fg-color--transparent: #ffb4541a;
+  --md-typeset-a-color: #dd4814;
+
+  --md-default-fg-color: #b3b1ad;
+  --md-default-fg-color--light: #b3b1adb3;
+  --md-default-fg-color--lighter: #b3b1ad52;
+  --md-default-fg-color--lightest: #b3b1ad1f;
+  --md-default-bg-color: #0a0e14;
+  --md-default-bg-color--light: #0a0e148a;
+  --md-default-bg-color--lighter: #0a0e1442;
+  --md-default-bg-color--lightest: #0a0e1412;
+
+  --md-code-fg-color: #b3b1ad;
+  --md-code-bg-color: #131721;
+  --md-code-bg-color--light: #131721e6;
+  --md-code-bg-color--lighter: #1317218a;
+  --md-code-hl-color: #dd4814;
+  --md-code-hl-color--light: #dd48141a;
+  --md-code-hl-number-color: #ffee99;
+  --md-code-hl-special-color: #f07178;
+  --md-code-hl-function-color: #ffb454;
+  --md-code-hl-constant-color: #95e6cb;
+  --md-code-hl-keyword-color: #59c2ff;
+  --md-code-hl-string-color: #c2d94c;
+
+  --md-typeset-mark-color: #dd48144d;
+  --md-typeset-table-color: #b3b1ad1f;
+  --md-typeset-table-color--light: #b3b1ad09;
+  --md-footer-bg-color: #01060e;
+  --md-footer-bg-color--dark: #01060e;
+}
+
+.md-header {
+  border-bottom: 0.15rem solid #dd4814;
+}

@@ -179,8 +179,16 @@ func dockerBuilder(builder string) builderFunc {
 			return nil, fmt.Errorf("opening rootfs: %w", err)
 		}
 
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(rootfsPath)
+			return nil, fmt.Errorf("stating rootfs: %w", err)
+		}
+
 		return &buildArtifacts{
 			Rootfs:     &tempFile{File: f, path: rootfsPath},
+			RootfsSize: info.Size(),
 			ConfigJSON: configJSON,
 			Config:     config,
 		}, nil

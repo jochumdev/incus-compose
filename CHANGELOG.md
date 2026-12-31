@@ -30,6 +30,12 @@ form.
 
 ### Changed
 
+- Seeded directory bind mounts (`x-incus-compose.seed: true`) now name their
+  storage volume after the source path relative to the compose file instead of
+  the absolute host path, so moving a project does not orphan its volumes.
+  Existing volumes are found under their old name and keep working. A custom
+  name can be set with `x-incus-compose.name` on the volume entry. (by
+  @jochumdev)
 - Seeded directory bind mounts (`x-incus-compose.seed: true`) are re-seeded on
   `start` as well as `up`, so `stop`, edit the source directory, `start`
   refreshes the volume; `restart` re-seeds too. Matching files are overwritten,

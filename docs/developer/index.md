@@ -1,272 +1,137 @@
 # Developer
 
-Internals of incus-compose: how it is put together, and how to work on it. The
-design is **resource-first**:
+How incus-compose is built, for everybody who wants to change it. To use it, see
+[Getting Started](../getting-started/index.md).
 
-- **Unified Resource Interface** - Images, instances, networks, profiles, and
-  volumes are all first-class resources
-- **Two-Phase Pattern** - Configuration (resource creation) then execution
-  (ensure/start/stop/delete)
-- **Priority-Based Ordering** - Dependencies managed via numeric priorities, no
-  complex graph resolution
-- **Stack Execution** - Batch operations with parallel image downloads
-- **Hook System** - Before/after action interception for logging and validation
+The design in five points:
 
-## Package Structure
+- **Everything is a resource.** Profiles, images, networks, volumes and
+  instances share one interface.
+- **Configure first, then run.** Building the resources touches nothing on the
+  server.
+- **Order is a number.** Each kind of resource has a priority. There is no
+  dependency graph to solve.
+- **What can run in parallel does.** Resources of the same priority run at the
+  same time.
+- **Hooks around every action,** for progress, logs and errors.
 
-```
-incus-compose/
-├── cmd/incus-compose/  # CLI entry point
-├── client/             # Incus client with resources, stack, pool
-└── project/            # Compose-spec to Incus translation
-```
+## Packages
 
-### Package Responsibilities
-
-**cmd/incus-compose/**
-
-- CLI and flag parsing
-- Wires together client and project
-- Commands: up, down, ps, config
-
-**client/**
-
-- High-level Incus API wrapper
-- Resources: Profile, Image, Network, StorageVolume, Instance
-- Stack for task collection and ordering
-- WorkerPool for parallel execution
-- [Hooks](client/hooks.md) for action interception
-
-**project/**
-
-- Loads Docker Compose files via compose-go
-- Translates compose services to Incus resources
-- Configures client resources based on compose definitions
-- Handles environment variables and dependencies
-
-### Package Dependencies
+| Package              | What it does                                                        |
+| -------------------- | ------------------------------------------------------------------- |
+| `cmd/incus-compose/` | The CLI: flags, commands, and wiring the rest together              |
+| `cmd/ic-healthd/`    | The [health check daemon](healthd.md)                               |
+| `cmd/ic-dns/`        | The [DNS daemon](dns.md)                                            |
+| `cmd/ic-sleep/`      | A small helper that instances of `run` start with                   |
+| `project/`           | Reads the compose file, and turns services into resources           |
+| `client/`            | The [resources](client/index.md), and running actions on them       |
+| `iclient/`           | The [Incus API client](iclient.md), a fork of the upstream one      |
+| `ievent/`            | The [event chain](ievent/index.md) both daemons are built on        |
+| `incustrust/`        | How the daemons get and keep a trusted certificate                  |
+| `shared/`            | Code that the CLI and the daemons use                               |
+| `internal/`          | The [progress](progress.md) renderer and [test helpers](testing.md) |
 
 ```mermaid
 flowchart LR
-    CMD[cmd/incus-compose]
-    PRJ[project]
-    CLI[client]
-
-    CMD -->|"creates GlobalClient, runs Stack"| CLI
-    CMD -->|"loads compose"| PRJ
-    PRJ -->|"calls client.Resource()"| CLI
+    CMD[cmd/incus-compose] -->|loads the compose file| PRJ[project]
+    CMD -->|runs the stack| CLI[client]
+    PRJ -->|creates resources| CLI
+    CLI --> IC[iclient]
+    DAEMONS["cmd/ic-healthd<br/>cmd/ic-dns"] --> EV[ievent]
+    EV --> IC
+    IC --> INCUS([Incus])
 ```
 
-The CLI creates a GlobalClient and loads the compose project. Then project takes
-over: it reads the compose definitions and configures resources on the client.
-The client owns the resources, but project drives what gets created.
+`just boundary` checks that `client`, `iclient` and `shared` never import what
+is built on them.
 
-This means project is not a passive loader. It actively builds the resource
-graph by calling into client. The Stack returned by project contains all
-resources ready for execution.
+## From Compose File To Instance
 
-## Resource Hierarchy
+1. The CLI connects and creates a `GlobalClient`, and a `Client` for the
+   project.
+2. `project` loads the compose file with
+   [compose-go](https://github.com/compose-spec/compose-go) and calls
+   `client.Resource()` for everything in it.
+3. The CLI puts these resources in a stack and runs an action on it.
+
+What a compose key means is decided in `project`, how Incus does it in `client`.
+
+### Two-Phase Resource Pattern
+
+A resource is configured in memory, and created on the server later:
+
+```go
+// configure
+web, err := c.Resource(client.KindInstance, "web", &client.InstanceConfig{Image: "nginx:alpine"})
+
+// run
+err = client.RunAction(ctx, web, client.ActionEnsure, client.OptionCreate())
+```
+
+That is why `config` works without a server, and why `up` can sort everything
+before it starts. See [Client](client/index.md).
+
+### Resources
 
 ```mermaid
 flowchart TD
-    GC[GlobalClient]
-    GC --> IC[("imageCache<br/>default project<br/>INCUS_COMPOSE_IMAGE_CACHE")]
-    GC --> C["Client<br/>project-scoped"]
+    GC["GlobalClient<br/>the connection"]
+    GC --> CACHE[("image cache<br/>incus-compose-cache")]
+    GC --> C["Client<br/>one per project"]
 
     C --> PR[Profile]
     C --> IM[Image]
     C --> NW[Network]
     C --> SV[StorageVolume]
     C --> IN[Instance]
-
-    IN --> DEV["Devices<br/>pre-creation"]
-    IN --> PDEV["PostDevices<br/>post-creation"]
 ```
 
-## Image Caching (3-Stage Flow)
-
-Images go through three stages:
-
-1. **Remote** - OCI registry (docker.io, ghcr.io)
-2. **Cache** - Incus `incus-compose-cache` project (configurable via
-   `INCUS_COMPOSE_IMAGE_CACHE`)
-3. **Project** - per-project copy used by the instance
-
-```mermaid
-flowchart LR
-    R["registry<br/>docker.io, ghcr.io"] -->|"pull (slow)"| C[("cache project<br/>incus-compose-cache")]
-    C -->|copy| P[compose project]
-    P -->|use| I[instance]
-```
-
-Benefits:
-
-- First pull is slow (network), subsequent runs are fast (local cache)
-- No registry rate limits after initial download
-- Cache persists across `down`/`up` cycles
-- Project deletion does not affect the cache
-
-## Two-Phase Resource Pattern
-
-1. **Configuration phase** - Resource created in memory
-
-   ```go
-   image, _ := client.Resource(KindImage, "docker.io/alpine", &ImageConfig{})
-   image.Config.Source = imageServer  // configure
-   ```
-
-2. **Execution phase** - Resource created on Incus
-   ```go
-   image.Ensure(OptionCreate())  // blocks, creates on server
-   ```
-
-## Stack, WorkerPool, and Hooks
-
-See [Client Package](client/index.md) for Stack, WorkerPool, resource ordering,
-and hook details.
+An image comes from the registry into the cache project, and from there into the
+compose project. See [Image](client/image.md).
 
 ## Name Sanitization
 
-### Projects
+Incus allows fewer characters than compose, so names are converted. Whatever is
+too long becomes a hash.
 
-`My_Project!` -> `my-project`
+| Name         | Rule                                           | Example                           |
+| ------------ | ---------------------------------------------- | --------------------------------- |
+| Project      | Lower case, hyphens for everything else        | `My_Project!` is `my-project`     |
+| Instance     | A valid DNS name, 63 characters                | `web_app` is `web-app-1`          |
+| Network      | 13 characters, as Linux limits interface names | `app-backend`, or `ic-a1b2c3d4e5` |
+| Network peer | Project and network, 63 characters             |                                   |
 
-### Instances
+## Connecting
 
-Valid DNS names, max 63 chars, long names hashed to 32 hex chars.
+The first of these that is set decides:
 
-### Networks
+1. `--remote`, a remote of the Incus CLI
+2. `--server-url` with `--client-cert-file`, `--client-key-file` and
+   `--server-fingerprint`
+3. `INCUS_REMOTE`
+4. The default remote of the Incus CLI
 
-Linux interface limit (13 chars), uses hash for long names: `backend` ->
-`app-backend` or `ic-a1b2c3d4e5`
-
-### Network Peers
-
-Valid Incus peer names (hostname rules, max 63 chars), combining target project
-and network name with a hash fallback when longer than 63 chars.
-
-## Error Handling
-
-See [Errors](client/errors.md) for sentinel errors and context enrichment.
-
-## Connection Modes
-
-The CLI dials either a remote from the Incus CLI configuration (`--remote`, else
-`INCUS_REMOTE`, else the configured default) or a direct HTTPS endpoint when
-`--server-url` (`INCUS_SERVER_URL`) is set along with `--client-cert-file`,
-`--client-key-file` and `--server-fingerprint`. An explicit `--remote` flag
-takes precedence over `--server-url`; otherwise `--server-url` takes precedence
-over `INCUS_REMOTE` or the default remote.
-
-```bash
-incus remote add ci https://192.168.1.100:8443
-incus-compose --remote ci up
-```
-
-`client.New` takes a connection built through `iclient`:
+As a library, give `client.New` a connection:
 
 ```go
 cfg, err := iclient.ReadConfig("")
 info, err := cfg.RemoteInfos("ci")
 conn, err := iclient.NewConnection(info)
+
 gc := client.New(ctx, client.ClientProvideConnection(conn))
 ```
 
-The connection is a `*iclient.Connection`, our fork of the Incus client. The
-upstream one shares event-listener state between everything holding it, so a
-single connection cannot be driven from several goroutines - which is exactly
-what the [WorkerPool](client/index.md) does. One connection serves every
-project: each call names the project it acts on, so `EnsureProject` hands back a
-`Client` that carries a project name, not a connection of its own. See
-[iclient](iclient.md).
+One connection serves all projects and all workers. The upstream client cannot
+be shared between goroutines, which is why there is [iclient](iclient.md).
 
-## Environment Variables
+## Pages
 
-- OS environment variables NOT included by default
-- `.env` files can use OS variables for interpolation
-- Use `--os-env` flag for Docker Compose compatibility
+- [Client](client/index.md) - resources, stacks, and one page per topic
+- [iclient](iclient.md) - the Incus API client
+- [ievent](ievent/index.md) - the event chain, and one page per plugin
+- [ic-healthd](healthd.md) and [ic-dns](dns.md) - the daemons
+- [Progress](progress.md) - from an Incus operation to the terminal
+- [Testing](testing.md) - run, write and debug tests
 
-## Extensions
-
-`x-incus` passes any Incus config key through to the instance, network or volume
-it sits on; `x-incus-compose` covers what incus-compose implements itself. Both
-are documented in [Extras](../extras.md).
-
-## Quick Reference
-
-### Common Commands
-
-```bash
-incus-compose up                   # Start services
-incus-compose up --no-start        # Create without starting
-incus-compose up --recreate        # Recreate existing containers
-incus-compose down                 # Stop and remove
-incus-compose down --volumes       # Also remove volumes
-incus-compose list                 # List running containers
-incus-compose config --quiet       # Validate compose file
-incus-compose config               # Show resolved configuration
-incus-compose config --services    # List service names
-incus-compose config --networks    # List network names
-incus-compose config --volumes     # List volume names
-incus-compose config --environment # Show interpolation environment
-```
-
-### Common Patterns
-
-```yaml
-# Basic service
-services:
-  web:
-    image: docker.io/nginx:alpine
-    ports:
-      - "8080:80"
-
-# With dependencies
-services:
-  db:
-    image: docker.io/postgres:16-alpine
-  app:
-    image: docker.io/myapp:latest
-    depends_on:
-      - db
-
-# With named volume
-services:
-  app:
-    image: docker.io/myapp:latest
-    volumes:
-      - data:/var/lib/app
-      - ./config:/etc/app:ro
-volumes:
-  data:
-
-# With environment file
-services:
-  app:
-    image: docker.io/myapp:latest
-    environment:
-      DATABASE_URL: ${DATABASE_URL}
-    env_file:
-      - .env
-```
-
-## Documentation
-
-See the [docs index](index.md) for all user and contributor docs. Closely
-related:
-
-- [Client Package](client/index.md) - Resources, Stack, WorkerPool
-- [iclient](iclient.md) - the Incus client everything talks through
-- [ievent](ievent/index.md) - the event chain ic-dns and ic-healthd are built on
-- [ic-dns](../dns.md) - DNS for your instances, the first ievent consumer
-- [Testing](testing.md) - Testing patterns and fixtures
-- [Health Checking](../healthd.md) - ic-healthd sidecar
-- [Health Checking](../healthd.md) - configuration, the sidecar, and running the
-  daemon directly
-- [Progress](progress.md) - Live operation progress and the terminal renderer
-
-## Need Help?
-
-- **Bugs/Features**: Open an issue on
-  [GitHub](https://github.com/lxc/incus-compose/issues)
-- **Questions**: Check the docs above or open a discussion
+Found a bug, or want to discuss something?
+[Open an issue](https://github.com/lxc/incus-compose/issues).

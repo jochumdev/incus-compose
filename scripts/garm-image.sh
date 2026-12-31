@@ -8,7 +8,7 @@ set -euo pipefail
 # image carries the test toolchain and an Incus whose state lives in a ramdisk,
 # because a GARM runner is ephemeral: nothing on it has to survive the job.
 #
-# Five things are not obvious:
+# Six things are not obvious:
 #
 #   The daemon must not touch /var/lib/incus before the ramdisk unit has mounted
 #   the tmpfs there - a daemon that initialised its database before the mount
@@ -35,6 +35,10 @@ set -euo pipefail
 #   image is sealed: a runner is discarded after one job, so doing it per job
 #   would download the same modules again for every one of them. GOMODCACHE
 #   sits in the user's home, so it has to be that user who runs go.
+#
+#   The GitHub runner and the packages it needs are in the image too. GitHub
+#   makes an outdated runner update itself, which is a download per job again,
+#   so rebuild the images when a new actions/runner is released.
 
 if [[ -f .env ]]; then
     # shellcheck source=/dev/null
@@ -47,6 +51,7 @@ RAMDISK_SIZE="${GARM_RAMDISK_SIZE:-12g}"
 BUILDER="${GARM_BUILDER:-garm-image-builder}"
 MODULE_URL="${GARM_MODULE_URL:-https://raw.githubusercontent.com/lxc/incus-compose}"
 MODULE_REF="${GARM_MODULE_REF:-main}"
+RUNNER_VERSION="${GARM_RUNNER_VERSION:-}"
 # Empty unless .env provides it, like create-runner.sh: without the domain
 # there are no mirrors to point at.
 REGISTRY_DOMAIN="${GARM_REGISTRY_DOMAIN:-${REGISTRY_DOMAIN:-}}"
@@ -121,6 +126,8 @@ Environment:
                       (default: ${MODULE_URL})
   GARM_MODULE_REF     Branch or tag of it to take them from
                       (default: ${MODULE_REF})
+  GARM_RUNNER_VERSION  actions/runner release to install
+                      (default: ${RUNNER_VERSION:-latest})
   GARM_REGISTRY_DOMAIN  Domain of the OCI mirrors the runner user's incus and
                       podman are pointed at (default: ${REGISTRY_DOMAIN:-<none>})
   INCUS_PROJECT       Project to build and publish in (default: incus current)
@@ -171,6 +178,7 @@ NESTED_BRIDGE="NESTED_BRIDGE_PLACEHOLDER"
 OVN="OVN_PLACEHOLDER"
 MODULE_URL="MODULE_URL_PLACEHOLDER"
 MODULE_REF="MODULE_REF_PLACEHOLDER"
+RUNNER_VERSION="RUNNER_VERSION_PLACEHOLDER"
 REGISTRY_DOMAIN="REGISTRY_DOMAIN_PLACEHOLDER"
 IMAGE_NAME="IMAGE_NAME_PLACEHOLDER"
 
@@ -486,6 +494,34 @@ fi
 
 echo "    runner: ${runner_groups}"
 
+echo "==> Installing the GitHub runner"
+
+# GARM's cloud-init skips both its runner download and installdependencies.sh
+# when /home/runner/actions-runner exists, so both have to happen here.
+if [[ -z "${RUNNER_VERSION}" ]]; then
+    latest_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+        https://github.com/actions/runner/releases/latest)"
+    RUNNER_VERSION="${latest_url##*/v}"
+fi
+
+runner_arch=x64
+if [[ "$(dpkg --print-architecture)" == "arm64" ]]; then
+    runner_arch=arm64
+fi
+
+runner_dir=/home/runner/actions-runner
+curl -fsSL "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${runner_arch}-${RUNNER_VERSION}.tar.gz" \
+    -o /tmp/actions-runner.tar.gz
+mkdir -p "${runner_dir}"
+tar -C "${runner_dir}" -xzf /tmp/actions-runner.tar.gz
+rm -f /tmp/actions-runner.tar.gz
+"${runner_dir}/bin/installdependencies.sh"
+chown -R runner:runner "${runner_dir}"
+
+# Starts the bundled .NET runtime, so a missing library fails the build
+# instead of a job.
+su -l runner -c "'${runner_dir}/bin/Runner.Listener' --version"
+
 echo "==> Warming the module cache from ${MODULE_URL}/${MODULE_REF}"
 
 # A runner is torn down after its job, so without this every job downloads the
@@ -666,6 +702,7 @@ cat >/etc/garm-runner-image <<STAMP_EOF
 image: ${IMAGE_NAME}
 built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 script: scripts/garm-image.sh
+runner: ${RUNNER_VERSION}
 STAMP_EOF
 
 echo "==> Clearing the cloud-init state"
@@ -729,6 +766,7 @@ build() {
             -e "s|OVN_PLACEHOLDER|${OVN}|g" \
             -e "s|MODULE_URL_PLACEHOLDER|${MODULE_URL}|g" \
             -e "s|MODULE_REF_PLACEHOLDER|${MODULE_REF}|g" \
+            -e "s|RUNNER_VERSION_PLACEHOLDER|${RUNNER_VERSION}|g" \
             -e "s|REGISTRY_DOMAIN_PLACEHOLDER|${REGISTRY_DOMAIN}|g" \
             -e "s|IMAGE_NAME_PLACEHOLDER|${alias}|g" |
         incus exec "${REMOTE}:${BUILDER}" -- bash -c 'cat >/tmp/install.sh'

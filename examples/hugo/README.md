@@ -3,9 +3,6 @@
 [Hugo](https://gohugo.io/) is one of the most popular open-source static site
 generators: fast builds, no runtime dependencies.
 
-The files for this example are on
-[Github](https://github.com/lxc/incus-compose/tree/main/examples/hugo).
-
 ## The example
 
 A single `blog` service builds and serves the site via a multi-stage

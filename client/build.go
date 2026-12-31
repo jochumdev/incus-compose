@@ -220,6 +220,9 @@ type buildArtifacts struct {
 	// Rootfs is a reader to the rootfs tar stream. Closing it removes temporary files.
 	Rootfs io.ReadCloser
 
+	// RootfsSize is the rootfs tar's size in bytes, 0 when unknown.
+	RootfsSize int64
+
 	// ConfigJSON is the serialized OCI runtime spec (rspecs.Spec) for metadata.tar.
 	ConfigJSON []byte
 
@@ -508,8 +511,9 @@ func (t *tempFile) Close() error {
 }
 
 // buildMetadataTar returns an in-memory tar containing metadata.yaml (JSON
-// content per Incus convention) and, when provided, an OCI config.json.
-func buildMetadataTar(name, arch string, configJSON []byte) (io.Reader, error) {
+// content per Incus convention) and, when provided, an OCI config.json, plus
+// the tar's size in bytes.
+func buildMetadataTar(name, arch string, configJSON []byte) (io.Reader, int64, error) {
 	metaJSON, err := json.Marshal(incusApi.ImageMetadata{
 		Architecture: arch,
 		CreationDate: time.Now().Unix(),
@@ -519,7 +523,7 @@ func buildMetadataTar(name, arch string, configJSON []byte) (io.Reader, error) {
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("marshaling image metadata: %w", err)
+		return nil, 0, fmt.Errorf("marshaling image metadata: %w", err)
 	}
 
 	var buf bytes.Buffer
@@ -531,11 +535,11 @@ func buildMetadataTar(name, arch string, configJSON []byte) (io.Reader, error) {
 		Size: int64(len(metaJSON)),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("writing metadata tar header: %w", err)
+		return nil, 0, fmt.Errorf("writing metadata tar header: %w", err)
 	}
 	_, err = tw.Write(metaJSON)
 	if err != nil {
-		return nil, fmt.Errorf("writing metadata.yaml: %w", err)
+		return nil, 0, fmt.Errorf("writing metadata.yaml: %w", err)
 	}
 
 	if len(configJSON) > 0 {
@@ -545,17 +549,17 @@ func buildMetadataTar(name, arch string, configJSON []byte) (io.Reader, error) {
 			Size: int64(len(configJSON)),
 		})
 		if err != nil {
-			return nil, fmt.Errorf("writing config.json tar header: %w", err)
+			return nil, 0, fmt.Errorf("writing config.json tar header: %w", err)
 		}
 		_, err = tw.Write(configJSON)
 		if err != nil {
-			return nil, fmt.Errorf("writing config.json: %w", err)
+			return nil, 0, fmt.Errorf("writing config.json: %w", err)
 		}
 	}
 
 	err = tw.Close()
 	if err != nil {
-		return nil, fmt.Errorf("closing metadata tar: %w", err)
+		return nil, 0, fmt.Errorf("closing metadata tar: %w", err)
 	}
-	return &buf, nil
+	return &buf, int64(buf.Len()), nil
 }

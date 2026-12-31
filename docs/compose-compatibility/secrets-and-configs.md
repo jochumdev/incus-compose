@@ -1,39 +1,19 @@
 # Secrets and configs
 
-## Secrets
+Both put a file into the instances of a service. They differ in the defaults:
 
-- `secrets` - File-based secrets pushed into container at `/run/secrets/{name}`
-- `secrets[].file` - Read secret from file
-- `secrets[].environment` - Read secret from environment variable
-- Service `secrets[].target` - Custom target path
-- Service `secrets[].uid` / `secrets[].gid` - File ownership
-- Service `secrets[].mode` - File permissions (default: 0400)
-
-Setting one of `uid`/`gid` and not the other leaves the other at 0, as docker
-does. Setting neither is where we differ: the file is written owned by the
-instance user, where docker uses root. A 0400 secret owned by root is unreadable
-to the non-root user most OCI images run as, which makes docker's default
-useless here. The same applies to `configs[]`.
-
-## Configs
-
-- `configs` - Config files pushed into the container at `/{name}` by default
-- `configs[].file` - Read config from a file
-- `configs[].content` - Inline content in the compose file
-- `configs[].environment` - Read config from an environment variable
-- Service `configs[].target` - Custom target path
-- Service `configs[].uid` / `configs[].gid` - File ownership
-- Service `configs[].mode` - File permissions (default: `0444`); the writable
-  bit is always ignored, per the compose-spec, even if an explicit mode with a
-  write bit is set
+|                  | `secrets`             | `configs`                        |
+| ---------------- | --------------------- | -------------------------------- |
+| Content from     | `file`, `environment` | `file`, `content`, `environment` |
+| Default `target` | `/run/secrets/{name}` | `/{name}`                        |
+| Default `mode`   | `0400`                | `0444`, never writable           |
 
 ```yaml
-configs:
-  app_config:
-    file: ./app_config.txt
-
 services:
   app:
+    image: docker.io/nginx:alpine
+    secrets:
+      - db_password
     configs:
       - app_config
       - source: app_config
@@ -41,13 +21,27 @@ services:
         uid: "1000"
         gid: "1000"
         mode: 0o440
+
+secrets:
+  db_password:
+    environment: DB_PASSWORD
+
+configs:
+  app_config:
+    file: ./app_config.txt
 ```
 
-### Overwriting Image Files
+The file belongs to the user the instance runs as, so a service that does not
+run as root can read its secrets. Set `uid` and `gid` for another owner. If you
+set only one, the other is 0.
 
-Configs and secrets are written into the instance before it first starts, and
-they replace a file the image already ships at that target. This is how you
-override an application's own default config:
+Changing the content
+[recreates the instance](../cli-reference/up-and-down.md#when-an-instance-is-recreated)
+on the next `up`.
+
+## Overwriting Image Files
+
+A secret or config replaces a file the image has at that path:
 
 ```yaml
 services:
@@ -62,15 +56,8 @@ configs:
     file: ./Caddyfile
 ```
 
-Docker achieves the same by mounting over the path, so the image file is only
-hidden for the container's lifetime. incus-compose writes into the instance's
-root filesystem instead, so the replacement is permanent for that instance - the
-original is gone until the instance is recreated.
-
-A target inside a volume is written into that volume instead, since a mount
-would otherwise hide it. So a config lands on top of what
-[prefetching](volumes.md#prefetching) put there, which is the order docker
-mounts them in:
+It can also go into a volume, next to what is there. Here the volume gets the
+image's `default.conf`, and your `site.conf` is written on every start:
 
 ```yaml
 services:
@@ -83,18 +70,10 @@ services:
         target: /etc/nginx/conf.d/site.conf
 ```
 
-The volume gets the image's `default.conf` and your `site.conf` beside it, and
-`site.conf` is rewritten on every start. A target under a tmpfs or a
-pass-through bind has nowhere to be written before the instance starts, so it is
-warned about and skipped.
+A target in a `tmpfs` or in a directly mounted bind mount is skipped, with a
+warning.
 
-_Changed in 1.3.0_: such a file used to be written into the instance's
-filesystem, where the mount hid it.
+_Changed in v1.3.0_: targets in a volume are written to the volume.
 
-_Changed in 1.2.0_: a target that already existed in the image was previously
-left untouched, which silently ignored the config or secret.
-
-`/run` is a special case: Incus mounts a tmpfs over it for OCI containers, which
-would hide a secret or config written there before the instance starts. It skips
-that tmpfs when the image populates `/run`, which a pushed file does, so the
-default `/run/secrets/{name}` target survives.
+_Changed in v1.2.0_: files of the image are replaced. Before, they were left as
+they were.

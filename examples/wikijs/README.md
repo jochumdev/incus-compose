@@ -2,9 +2,6 @@
 
 [Wiki.js](https://js.wiki/), a modern wiki app, backed by Postgres.
 
-The files for this example are on
-[Github](https://github.com/lxc/incus-compose/tree/main/examples/wikijs).
-
 ## The example
 
 Two services: `database` (Postgres) and `wiki`, wired together with

@@ -12,22 +12,29 @@ exclude_docs: |
 
 theme:
   name: material
-  logo: assets/containers.png
-  favicon: assets/containers.png
+  logo: branding/incus-compose-icon.svg
+  favicon: branding/incus-compose-icon.svg
   palette:
-    - scheme: default
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
     - scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
   features:
     - navigation.indexes
     - navigation.top
     - search.suggest
     - content.code.copy
+
+extra_css:
+  - stylesheets/extra.css
 
 markdown_extensions:
   - tables
@@ -71,17 +78,6 @@ nav:
   - Environment Variables: environment-variables.md
   - Health Checking (ic-healthd): healthd.md
   - DNS (ic-dns): dns.md
-  - Examples:
-      - Examples: examples/index.md
-      - Caddy: examples/caddy.md
-      - Gitea: examples/gitea.md
-      - Hugo: examples/hugo.md
-      - Immich: examples/immich.md
-      - Kimai: examples/kimai.md
-      - LeafWiki: examples/leafwiki.md
-      - OCI Registry Cache: examples/oci-registry-cache.md
-      - pdns: examples/pdns.md
-      - WikiJS: examples/wikijs.md
   - Developer:
       - Developer: developer/index.md
       - Client:
@@ -95,7 +91,6 @@ nav:
       - Progress: developer/progress.md
       - Testing Guide: developer/testing.md
       - iclient: developer/iclient.md
-      - GitHub Actions runner: developer/github-runner.md
       - ievent:
           - ievent: developer/ievent/index.md
           - debounce: developer/ievent/debounce.md

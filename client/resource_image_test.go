@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,162 @@ import (
 // ----------------------------------------------------------------------------
 // Local-only Tests (no Incus required)
 // ----------------------------------------------------------------------------
+
+func TestUploadReaderReportsProgress(t *testing.T) {
+	t.Parallel()
+
+	var events []Progress
+	p := &uploadProgress{
+		total:    100,
+		interval: 0,
+		report: func(sent, total int64) {
+			events = append(events, uploadEvent("cache", sent, total))
+		},
+	}
+
+	r := p.Wrap(bytes.NewReader(make([]byte, 100)))
+	buf := make([]byte, 30)
+	for {
+		_, err := r.Read(buf)
+		if err != nil {
+			break
+		}
+	}
+
+	// One event per read at a zero interval; the EOF read moves no bytes, so
+	// it reports nothing new.
+	percents := make([]int, 0, len(events))
+	for _, ev := range events {
+		percents = append(percents, ev.Percent)
+	}
+	require.Equal(t, []int{30, 60, 90, 100}, percents)
+}
+
+func TestUploadReaderThrottles(t *testing.T) {
+	t.Parallel()
+
+	var events []Progress
+	p := &uploadProgress{
+		total:    100,
+		interval: time.Hour,
+		report: func(sent, total int64) {
+			events = append(events, uploadEvent("cache", sent, total))
+		},
+	}
+
+	r := p.Wrap(bytes.NewReader(make([]byte, 100)))
+	buf := make([]byte, 30)
+	for {
+		_, err := r.Read(buf)
+		if err != nil {
+			break
+		}
+	}
+
+	// The first read reports, the reads inside the interval stay quiet, and
+	// the terminal read still reports the full count.
+	percents := make([]int, 0, len(events))
+	for _, ev := range events {
+		percents = append(percents, ev.Percent)
+	}
+	require.Equal(t, []int{30, 100}, percents)
+}
+
+// failReader reads data once and then fails with err; with withData the
+// data and the error come back on the same read.
+type failReader struct {
+	data     []byte
+	err      error
+	withData bool
+	sent     bool
+}
+
+func (r *failReader) Read(b []byte) (int, error) {
+	if r.sent {
+		return 0, r.err
+	}
+	r.sent = true
+	if r.withData {
+		return copy(b, r.data), r.err
+	}
+	return copy(b, r.data), nil
+}
+
+func TestUploadReaderReadError(t *testing.T) {
+	t.Parallel()
+
+	boom := errors.New("boom")
+	buf := make([]byte, 30)
+
+	newProgress := func(events *[]Progress) *uploadProgress {
+		return &uploadProgress{
+			total:    10,
+			interval: time.Hour,
+			report: func(sent, total int64) {
+				*events = append(*events, uploadEvent("cache", sent, total))
+			},
+		}
+	}
+
+	t.Run("error with data inside the interval still reports", func(t *testing.T) {
+		var events []Progress
+		p := newProgress(&events)
+		// Simulate a recent event so only the error, not the interval,
+		// can trigger this report.
+		p.last = time.Now()
+
+		r := p.Wrap(&failReader{data: make([]byte, 10), err: boom, withData: true})
+		_, err := r.Read(buf)
+		require.ErrorIs(t, err, boom)
+		require.Len(t, events, 1)
+		require.Equal(t, 100, events[0].Percent)
+	})
+
+	t.Run("silent error after unreported data reports the final count", func(t *testing.T) {
+		var events []Progress
+		p := newProgress(&events)
+		p.last = time.Now()
+
+		r := p.Wrap(&failReader{data: make([]byte, 10), err: boom})
+		_, err := r.Read(buf)
+		require.NoError(t, err)
+		_, err = r.Read(buf)
+		require.ErrorIs(t, err, boom)
+		require.Len(t, events, 1)
+		require.Equal(t, 100, events[0].Percent)
+	})
+
+	t.Run("error after a reported count does not duplicate", func(t *testing.T) {
+		var events []Progress
+		p := newProgress(&events)
+
+		r := p.Wrap(&failReader{data: make([]byte, 10), err: boom})
+		_, err := r.Read(buf)
+		require.NoError(t, err)
+		_, err = r.Read(buf)
+		require.ErrorIs(t, err, boom)
+		require.Len(t, events, 1)
+		require.Equal(t, 100, events[0].Percent)
+	})
+}
+
+func TestUploadEvent(t *testing.T) {
+	t.Parallel()
+
+	ev := uploadEvent("cache", 50, 200)
+	require.Equal(t, 25, ev.Percent)
+	require.Contains(t, ev.Text, "Uploading to cache")
+	require.Contains(t, ev.Text, "25%")
+
+	ev = uploadEvent("cache", 200, 200)
+	require.Equal(t, 100, ev.Percent)
+
+	// An unknown total reports no percent, only the bytes sent.
+	ev = uploadEvent("project", 1024, 0)
+	require.Equal(t, -1, ev.Percent)
+	require.Contains(t, ev.Text, "Uploading to project")
+	require.NotContains(t, ev.Text, "%")
+}
 
 func TestImageParsing(t *testing.T) {
 	t.Parallel()

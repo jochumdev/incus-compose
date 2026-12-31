@@ -1,389 +1,204 @@
 # DNS Architecture & Daemon Internals (ic-dns)
 
-The DNS half of the event chain: it folds Incus lifecycle events into DNS
-records and answers queries from them. User-facing configuration and compose
-usage is documented on the main [DNS](../dns.md) page; this document covers how
-`ic-dns` is built, its plugin chain, and how to run the standalone daemon
-directly.
+How ic-dns turns Incus events into DNS answers, and how to run it by hand. What
+it serves and how to configure it is in [DNS](../dns.md).
 
-## A Plugin Owns What It Serves
-
-It is not a plugin that hands records to a server somewhere else. It holds the
-engine, starts the listener, and puts the forwarder after itself, so `main`
-composes a chain and knows nothing about DNS - which is what lets a second
-binary be a copy of `main` with a different list.
-
-Its listener outlives its fold loop. Answering from the last snapshot while the
-chain drains beats refusing, and the two cannot hurt each other: one goroutine
-writes an `atomic.Pointer` and every query goroutine reads it. That is the only
-crossing in the package, and it is why there is no lock in it.
-
-It serves UDP and TCP together, always: a truncated UDP reply is only useful to
-a client that can retry over TCP. A panic from the query chain after the engine
-is recovered and answered SERVFAIL - the one place in this package that recovers
-at all, unlike the rest of the ievent chain, because `Chain` is arbitrary
-CoreDNS plugins this package did not write and cannot vouch for. The adapter
-answering these is hand-shaped after CoreDNS's own `dnsserver.Server.ServeDNS`,
-less what a single-chain binary has no use for - server blocks, views, proxy
-protocol - and has to be diffed by hand against upstream on every CoreDNS bump.
-
-## Two Halves, One Atomic Pointer
+It is an [ievent](ievent/index.md) chain with one plugin of its own, `dns`:
 
 ```
-events -> fold -> build -> Snapshot -> atomic store
-                                          |
-query -----------------------------> atomic load
+incusd  ->  source  ->  debounce  ->  enricher  ->  dns  ->  http
 ```
 
-**Work happens when things change, not when queries arrive.** A whole-fleet
-snapshot is built when something moves, records rendered and filtered ahead of
-time, and answering is then three map lookups - no filtering, no intersection,
-no I/O. A query never touches Incus.
+A [log](ievent/log.md) position follows the enricher and one the end of the
+chain. `--log TRACE` adds two around debounce.
 
-## The Engine Derives Nothing
+| Path                       | What is in it                                               |
+| -------------------------- | ----------------------------------------------------------- |
+| `cmd/ic-dns/chain.go`      | The chain, and which projects are served                    |
+| `cmd/ic-dns/dns/`          | The plugin: labels, records, zones, transfers, the listener |
+| `cmd/ic-dns/dns/ecs_view/` | The engine that answers queries                             |
 
-`ecs_view`, under here, holds the records and answers. It knows nothing about
-Incus, and `just boundary` enforces that it cannot even see where a record came
-from. What keeps the query path free of derivation is that it _cannot_ derive.
+## Two Halves
 
-A view is a set of network keys. The answer to a query depends on the querier
-only through that set, so every querier on the same set gets identical answers
-and they share one view.
+```
+events  ->  patch the records  ->  build a snapshot  ->  atomic store
+                                                              |
+query  ------------------------------------------------>  atomic load
+```
 
-## Placing The Querier
+**The work happens when something changes, not when a query arrives.** Every
+answer is prepared in the snapshot, so a query costs three map lookups. It never
+waits for Incus.
 
-A querier is identified two ways: an EDNS0 client-subnet option, if a resolver
-relayed one, otherwise the query's own source address - the option wins, since a
-resolver forwarding on a client's behalf puts that client's address there for
-every query it relays.
+One goroutine writes the pointer to the snapshot, and all queries read it. That
+is the only thing they share, so there is no lock.
 
-That address is checked against an instance's own claim first, and only then
-against which known subnets it falls inside. Belonging to no host but sitting
-inside one or more known networks makes it an anonymous member of all of them,
-which is what lets something elsewhere on a bridge resolve records for the other
-hosts on that bridge without being one itself.
+Changes are collected for 150 ms before a new snapshot is published. The end of
+a fleet read publishes at once.
 
-An address that cannot be placed on any network at all is refused outright,
-never answered from everything: there is no default view, because guessing would
-leak one network's records to a querier on another, and a real client is always
-on some network this server knows about. The zone apex is the one answer that
-does not vary by querier - its scope is left at 0 so a resolver caching an
-echoed subnet reply may share it fleet-wide - everything else is scoped to the
-querier's whole address, since a different address may be a different view.
+**The engine only answers.** `ecs_view` knows nothing about Incus, and
+`just boundary` makes sure of it.
 
-## Building Is Fleet-Wide, Never Per Project
+The plugin owns its listener and the forwarder behind it. During a shutdown it
+answers from the last snapshot while the chain drains.
 
-A set of networks can span projects: two instances on one shared bridge sit in
-different projects and different zones while being on the same wire. Building
-per project could only ever fill a view with the names of whichever project
-built it, so those two would go mutually blind - and both halves of that read as
-NXDOMAIN, which is indistinguishable from correct isolation.
+## Who Is Asking
 
-## Labels Layer, Project Under Instance
+What a client may see depends on the networks it is on. All clients on the same
+set of networks get the same answers, and such a set is called a view.
 
-A project's own `dns.*` labels are the defaults its instances start from; an
-instance's own labels override them field by field. `ns` and `transfer` are the
-exceptions: a name server and the decision to hand a zone over are the zone's,
-so both are read off the project alone and dropped if an instance sets them. Two
-projects resolving to one zone name union, so either one's `transfer` opts it
-in. `aliases` is the reverse exception - it never inherits, since a project-wide
-alias would claim one name for every instance in it.
+The client's address is the EDNS0 client subnet, when a resolver sent one along,
+else the source of the query. Then:
 
-The zone itself is `<project>.<suffix>` unless `user.label.dns.zone` names one
-instead. The name a scaled service answers to is `user.label.dns.service`, or
-`incus-compose.service` when compose set it - compose wins, so a fleet built
-from a compose file is named by the file that owns it and not by a label
-somebody typed once by hand.
+1. Is it the address of an instance? It gets the view of that instance.
+2. Is it in the subnet of known networks? It gets the names on these. So the
+   host and other machines on a bridge can resolve too.
+3. Otherwise the query is refused. There is no default view, since that would
+   show one network's names to another.
 
-## Forward Names
+Two projects with overlapping subnets can give out the same address. An address
+claimed twice belongs to nobody, because picking one could show the wrong
+network.
 
-Held by project **and** name, because two projects may each have a `web` and
-they are different hosts in different zones.
+**Views span projects.** Two instances on a shared bridge see each other, also
+from different projects and zones. That is why a snapshot is built for the whole
+fleet and never per project.
 
-- `<instance>.<zone>` always
-- `<service>.<zone>` when labelled - a scaled service's replicas append to one
-  slice, which is all "a service name resolves to every replica" means
-- aliases, as CNAMEs
+## Names
 
-An address claimed by more than one instance resolves to `AmbiguousView` rather
-than to either of them. Two projects on overlapping subnets really can hand out
-the same one, and deciding by map order would answer a querier with the other's
-view, non-deterministically.
+| Name                | Is                                                                     |
+| ------------------- | ---------------------------------------------------------------------- |
+| `<instance>.<zone>` | Every instance                                                         |
+| `<service>.<zone>`  | All replicas of a service. The compose service wins over `dns.service` |
+| An alias            | A CNAME to the instance, from `dns.aliases`                            |
 
-## Aliases And CNAMEs
+The zone is `<project>.<suffix>`, or what `dns.zone` says.
 
-`user.label.dns.aliases` becomes a CNAME onto `<instance>.<zone>` rather than a
-second copy of the addresses, so a host that moves changes them in one place.
+Labels on the project are the defaults for its instances. Three differ:
 
-Rendered per network key from the target's own rendered records, which is what
-makes an alias reach exactly as far as the name it points at and never wider.
-The chase is done at build time - the CNAME goes into the A and AAAA sets as
-well as its own, canonical name first - so answering through one stays three map
-lookups.
+- `dns.ns` and `dns.transfer` belong to the zone, so only the project can set
+  them. When two projects share a zone, their name servers are joined, and one
+  `transfer` is enough.
+- `dns.aliases` is not inherited, since every instance would claim the same
+  name.
 
-One CNAME value serves every network the name is reachable on, since it is the
-one record that does not vary by network. It is written into each of those
-views, and a querier resolves to exactly one of them, so nothing has to
-de-duplicate it at query time.
+### Aliases
 
-An alias is dropped, never resolved by picking, when it collides: a name a host
-or service already answers to, a name two instances both claim, or a zone apex.
-Each would put a CNAME beside other records or two CNAMEs at one name.
+An alias is visible exactly where its target is. The CNAME and the addresses
+behind it are prepared together, so it is as fast as any other name.
 
-An absolute alias landing outside every zone gets one invented for its parent,
-marked `Fallthrough`: that zone claims the aliased names and hands everything
-else to the forwarder, so one label on one instance cannot blackhole a domain
-the fleet still resolves. A name it _does_ hold is answered under the ordinary
-rule, invisible included, so falling through cannot be used to tell a hidden
-name from an absent one.
+An alias that is already the name of an instance, a service, a zone or another
+alias is dropped. DNS allows nothing next to a CNAME.
 
-## Reverse Records
+An alias outside every zone, such as `shop.example.com.`, gets a zone made up
+for its parent. That zone is marked `Shadowing`: it answers the names it has and
+forwards the rest, so `www.example.com` keeps working.
 
-Every address is filed backwards under the name `dns.ReverseAddr` gives it,
-keyed by the same network the forward record is keyed by. That keying is the
-whole of it: a PTR is stored per view exactly as its forward name is, so an
-address on a network the querier is not on reads as NXDOMAIN exactly as its
-forward name does.
+### Reverse Records
 
-A reverse zone is the `/24` or `/64` an address lands in, taken from **the
-address rather than from its network's prefix**. A subnet Incus manages but
-nothing sits on is therefore never claimed. Where a bridge is the usual `/24` or
-`/64` the two derivations agree; where it is a `/22`, deriving from the prefix
-would make this server authoritative for the enclosing `/16`.
+An address resolves back to its name in the same view. The reverse zone is the
+`/24` or `/64` around the **address**, not the subnet of the network. A `/22`
+bridge would otherwise make ic-dns responsible for a whole `/16`.
 
-The network's prefixes still decide _whether_ there is a reverse at all: an
-address outside every prefix of the network it sits on is served forward and not
-backward. One instance bridged onto a public `/24` would otherwise have this
-server answering NXDOMAIN for the rest of it. It is the one place the two
-directions deliberately disagree.
+An address outside the subnets of its network has no reverse record. Such an
+instance often has a public address, and the rest of that range is not ours.
 
-## NS Records
+## Zones For Other Servers
 
-`Zone.NS` is the apex NS set, read straight off `user.label.dns.ns` and resolved
-against the zone the way an alias is - a trailing dot absolute, anything else
-relative. Empty falls back to a placeholder name nothing answers for, harmless
-until the zone is transferred or delegated.
+**Serials.** A zone's serial moves when its records do, and only then. It never
+moves before the fleet was read once, because nothing is certain until then.
 
-It is not derived from the fleet. A secondary that would receive it is outside
-the fleet, or it would not need a transfer, so there is nothing in `held` to
-read it off - the operator's own list, typed once at the delegation's parent, is
-the only source there is.
+The serials are kept on disk in `--data-dir`. Everything else can be read from
+Incus again, but a serial that goes backwards would confuse every secondary.
 
-Two projects resolving to one zone name union their `ns` labels into one set,
-the same way their instances union into one zone. A reverse zone unions every
-contributing project's `ns`, since it belongs to no project of its own.
+**Name servers** come from `dns.ns` alone. ic-dns cannot know its secondaries.
 
-A zone `aliasZones` invents for one absolute alias never gets one: it is
-`Fallthrough`, so `Answer` never reaches the apex branch for it, and handing a
-name server for a domain this server holds one name in would make it
-authoritative for the rest of that domain too.
+**Transfers** (AXFR, and IXFR as a full transfer) go through a plugin of their
+own in front of the engine. A transfer has all names of a zone, whatever network
+they are on, since the serial belongs to the zone and not to a view. So it
+takes:
 
-## Zone Serials
+- TCP
+- `dns.transfer` on the project
+- an address in `--allow-transfer`
 
-A zone's serial moves when that zone's records move and at no other time. **A
-patch marks the zone it touched**, and publish steps every zone carrying a mark
+## Ready
 
-- a bool says what a digest over the instances was working out, and it went with
-  the rebuild it existed for. Reachability is covered without a special case: a
-  patch is what moves an instance between networks, so the mark lands whether or
-  not any address changed.
+`dns` never asks Incus. The enricher tells it about every instance, also about
+those that disappeared while nobody was looking.
 
-A serial is stepped only while the chain is warm. A step is a claim that the
-zone changed, and cold has confirmed nothing, so it has no standing to make one.
-Its first publish is a birth rather than a step, since a secondary reads zero as
-"no zone here".
-
-The plugin stamps it because it is the only thing that knows what it published
-last - the engine is a read-only view and holds nothing to compare against.
-
-## Zone Transfer
-
-AXFR and IXFR are answered by `xfr`, a position of its own ahead of the engine
-in the query chain, from a snapshot **published to it separately**. The engine's
-pointer is not read through: a transfer is the one answer not filtered by who is
-asking, so it derives what the query path is built not to, and one
-`atomic.Pointer` with one writer is cheaper than a second reader of somebody
-else's. `publish` writes the same finished value twice.
-
-Both answer from that snapshot rather than a journal - there is no delta to cut,
-so an IXFR asking for anything but the serial already served gets the whole zone
-anyway. UDP is refused outright; a transfer is a stream of messages and UDP
-carries one.
-
-Two gates stand before the snapshot is even read: the peer's address against
-`--allow-transfer` (no prefixes allows nobody, so transfer is opt-in at both the
-zone's `transfer` label and the listener's config), and - once secrets are
-configured - the request's TSIG status, which becomes the only assertion of who
-the peer is once it exists. The request must name an apex: `ZoneOf` takes the
-longest, so a name inside a zone resolves to the zone holding it and is refused
-rather than served. A zone served without `Transfer`, and a `Shadowing` zone
-invented for one absolute alias, are refused with no case of their own.
-
-A zone goes over whole or not at all, which is the one answer here not filtered
-by who is asking: every view a name holds is folded together rather than one
-querier's, because the serial is per zone and not per view - two secondaries
-handed different records under one serial could never tell that they had been.
-
-**The name tree's keying is what enumerates a zone.** Names are keyed
-root-first, so a zone is a byte-wise prefix of every name in it and one walk
-finds them, in one deterministic order - two transfers of an unchanged zone are
-the same byte stream without sorting anything. The same keying is why **every
-name is checked back against `ZoneOf`**: a zone underneath this one is a prefix
-match too, and carrying its names would hand a secondary a delegation nobody
-made.
-
-An alias shares its name with the records it was chased into, so a zone may not
-hold both sets; on the wire the CNAME goes alone.
-
-Everything is rendered and cut into envelopes - capped under the 64 KiB wire
-limit, leaving room for the framing and a TSIG record - before the peer's
-`Transfer.Out` reads any of it, off a channel that is already closed: nothing is
-left running if the peer hangs up mid-stream, because there was never a producer
-goroutine to hang.
-
-## The Cold Store
-
-With `ColdDir` set, every zone's serial is written to disk. Records come back
-from the enricher's own store or an Incus fleet read; a serial cannot be
-recovered from anywhere, and a secondary reading one going backwards
-re-transfers on every restart of this process. Serials are the whole of it.
-
-Encoding happens on the fold goroutine and writing on its own, so a slow disk
-cannot stall the chain. What crosses between them is a finished `[]byte`, which
-is why the writer _cannot_ reach into live state rather than merely not doing
-so. One slot, and a queued encoding is discarded rather than waited on: a newer
-one says everything it said.
-
-The on-disk form is explicit types with explicit tags, because the file outlives
-the process that wrote it - a field renamed in Go must not silently change what
-a running deployment can read back. A file of any other version is ignored
-rather than migrated, since this is a cache and starting without it costs one
-whole-fleet read.
-
-## The Chain Reconciles What Is Served
-
-`dns` never reads Incus directly. It discards the connection at `Setup` and
-learns about the fleet entirely through the chain: instances, networks, and
-labels arrive as enriched events, and disappeared instances arrive as synthetic
-`instance-deleted` events emitted by the enricher's round prune.
-
-Patches collect in a 150ms `publishWindow` before a snapshot is published, so an
-instance that moved and moved back inside one window compares equal and reaches
-the trees not at all. On `enricher/sweep-end`, any pending window is flushed and
-published immediately.
-
-## Warm Is Not This Plugin's To Set
-
-The enricher raises `ChainState: ChainWarm` on `enricher/sweep-end`, so warm has
-already been stamped by the time that event reaches here. `dns` only reads it -
-`step` takes it as whether a serial may move, since a step is a claim the zone
-changed and cold has confirmed nothing.
-
-## Readiness Is An Event
-
-`dns` raises `dns/ready` through `Command` when what it published becomes worth
-answering from. It does not hold a reference to [http](ievent/http.md), and http
-holds none to it: the event goes in at the head and is folded in order against
-the events that caused it.
-
-That announcement is for whoever is watching the chain. What `/ready` itself
-latches on is `ChainState`, which rides on the same sweep-end - so the two agree
-without either plugin knowing the other exists.
-
-Edges rather than a level, so whoever folds them starts not-ready - the truth
-before anything has been read.
+When the first full read is published, `dns` raises the event `dns/ready`. What
+`/ready` reports is in [http](ievent/http.md).
 
 ## Running the daemon directly
 
-`incus-compose up` creates the `ic-dns` sidecar and manages its lifecycle
-automatically. You can also run the `ic-dns run` binary yourself — on the host
-or inside a custom container — and configure it using the CLI flags or
-environment variables below.
-
-Every flag has a matching environment variable:
+`incus-compose up` creates and configures the sidecar. To run the daemon
+yourself, use `ic-dns run` with these flags. Each can also be set as
+`DNS_<NAME>`, for example `DNS_LISTEN`.
 
 ### Connecting To Incus
 
-| Flag                             | Env                                             | Default              | Description                                                                              |
-| -------------------------------- | ----------------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------- |
-| `--incus`                        | `INCUS_COMPOSE_DNS_INCUS`                       |                      | URL of the Incus API                                                                     |
-| `--token`                        | `INCUS_COMPOSE_DNS_TOKEN`                       |                      | One-time trust token                                                                     |
-| `--data-dir`                     | `INCUS_COMPOSE_DNS_DATA_DIR`                    | `/var/lib/dns-incus` | Persistent directory for certificates and cold-start state                               |
-| `--secrets-dir`                  | `INCUS_COMPOSE_DNS_SECRETS_DIR`                 | `/run/secrets`       | Directory holding trust tokens                                                           |
-| `--client-cert` / `--client-key` | `INCUS_COMPOSE_DNS_CLIENT_CERT` / `_KEY`        |                      | Client certificate and key for authentication                                            |
-| `--restricted`                   | `INCUS_COMPOSE_DNS_RESTRICTED`                  | `false`              | Require a certificate confined to `--project`; the restriction is set on the trust token |
-| `--remote` / `--use-remote`      | `INCUS_REMOTE` / `INCUS_COMPOSE_DNS_USE_REMOTE` |                      | Connect using an existing remote from Incus CLI config                                   |
+| Flag                   | Variable                               | Default              | Description                                                               |
+| ---------------------- | -------------------------------------- | -------------------- | ------------------------------------------------------------------------- |
+| `--incus`              | `INCUS_COMPOSE_DNS_INCUS`              |                      | URL of the Incus API                                                      |
+| `--server-fingerprint` | `INCUS_COMPOSE_DNS_SERVER_FINGERPRINT` |                      | SHA-256 fingerprint of the server's certificate                           |
+| `--token`              | `INCUS_COMPOSE_DNS_TOKEN`              |                      | One-time trust token                                                      |
+| `--secrets-dir`        | `INCUS_COMPOSE_DNS_SECRETS_DIR`        | `/run/secrets`       | Where a token file is read from when `--token` is empty                   |
+| `--data-dir`           | `INCUS_COMPOSE_DNS_DATA_DIR`           | `/var/lib/dns-incus` | Keeps the certificate, the zone serials and the last fleet read           |
+| `--client-cert`        | `INCUS_COMPOSE_DNS_CLIENT_CERT`        |                      | Certificate to use instead of enrolling, needs `--client-key`             |
+| `--client-key`         | `INCUS_COMPOSE_DNS_CLIENT_KEY`         |                      | Key for `--client-cert`                                                   |
+| `--restricted`         | `INCUS_COMPOSE_DNS_RESTRICTED`         | `false`              | Refuse a certificate that is not restricted to `--project`                |
+| `--use-remote`         | `INCUS_COMPOSE_DNS_USE_REMOTE`         | `false`              | Use the Incus CLI configuration when there is no certificate and no token |
+| `--remote`             | `INCUS_REMOTE`                         |                      | The remote for `--use-remote`, empty means the default one                |
 
-### Choosing What To Serve
+ic-healthd connects the same way, see
+[Connecting To Incus](healthd.md#connecting-to-incus).
 
-| Flag               | Env                                | Default                       | Description                                 |
-| ------------------ | ---------------------------------- | ----------------------------- | ------------------------------------------- |
-| `--suffix`         | `INCUS_COMPOSE_DNS_SUFFIX`         | `incus`                       | TLD used for default project zones          |
-| `--project`        | `INCUS_COMPOSE_DNS_PROJECTS`       |                               | Comma-separated list of projects to serve   |
-| `--project-marker` | `INCUS_COMPOSE_DNS_PROJECT_MARKER` | `user.label.dns.scope=global` | Project label marker that opts a project in |
+### What To Serve And Where
 
-### Where To Listen
+| Flag               | Variable                           | Default                       | Description                                                        |
+| ------------------ | ---------------------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| `--project`        | `INCUS_COMPOSE_DNS_PROJECTS`       |                               | Projects to serve, empty means every marked one                    |
+| `--project-marker` | `INCUS_COMPOSE_DNS_PROJECT_MARKER` | `user.label.dns.scope=global` | Project config `KEY=VALUE` that opts a project in                  |
+| `--suffix`         | `INCUS_COMPOSE_DNS_SUFFIX`         | `incus`                       | Domain that every project's zone is under                          |
+| `--listen`         | `INCUS_COMPOSE_DNS_LISTEN`         | `:53`                         | Address for DNS, UDP and TCP                                       |
+| `--forward`        | `INCUS_COMPOSE_DNS_FORWARD`        |                               | Servers for all other names, empty refuses them                    |
+| `--allow-transfer` | `INCUS_COMPOSE_DNS_ALLOW_TRANSFER` |                               | Networks (CIDR) that may transfer zones, empty allows nobody       |
+| `--echo-subnet`    | `INCUS_COMPOSE_DNS_ECHO_SUBNET`    | `false`                       | Return the client subnet (RFC 7871) in answers                     |
+| `--http`           | `INCUS_COMPOSE_DNS_HTTP`           | `:9153`                       | Address for `/metrics`, `/health` and `/ready`, empty turns it off |
+| `--http-token`     | `INCUS_COMPOSE_DNS_HTTP_TOKEN`     |                               | Bearer token for the HTTP endpoints, empty leaves them open        |
+| `--metrics`        | `INCUS_COMPOSE_DNS_METRICS`        | `false`                       | Serve Prometheus metrics on `/metrics`                             |
 
-| Flag               | Env                                                       | Default | Description                                                   |
-| ------------------ | --------------------------------------------------------- | ------- | ------------------------------------------------------------- |
-| `--listen`         | `INCUS_COMPOSE_DNS_LISTEN`                                | `:53`   | DNS listen address (UDP and TCP)                              |
-| `--allow-transfer` | `INCUS_COMPOSE_DNS_ALLOW_TRANSFER` / `DNS_ALLOW_TRANSFER` |         | CIDR(s) that may ask for a zone transfer; empty allows nobody |
-| `--http`           | `INCUS_COMPOSE_DNS_HTTP`                                  | `:9153` | HTTP endpoint address (`/metrics`, `/health`, `/ready`)       |
-| `--forward`        | `INCUS_COMPOSE_DNS_FORWARD`                               |         | Upstream DNS server(s) for unresolved external domains        |
+### Tuning
 
-### Tuning The Chain
+| Flag                 | Variable                             | Default | Description                                                         |
+| -------------------- | ------------------------------------ | ------- | ------------------------------------------------------------------- |
+| `--ttl`              | `INCUS_COMPOSE_DNS_TTL`              | `5`     | Seconds a client may cache an answer. Short, because instances move |
+| `--debounce-window`  | `INCUS_COMPOSE_DNS_DEBOUNCE_WINDOW`  | `250ms` | How long a burst has to be quiet                                    |
+| `--workers`          | `INCUS_COMPOSE_DNS_WORKERS`          | `16`    | Reads from Incus at once                                            |
+| `--read-timeout`     | `INCUS_COMPOSE_DNS_READ_TIMEOUT`     | `10s`   | Time for one read                                                   |
+| `--sweep-read-delay` | `INCUS_COMPOSE_DNS_SWEEP_READ_DELAY` | `5s`    | Pause between two reads of a [round](ievent/enricher.md#the-round)  |
+| `--exclude`          | `INCUS_COMPOSE_DNS_EXCLUDE`          |         | Leave out `debounce`, `http` or a log position                      |
+| `--log`              | `INCUS_COMPOSE_DNS_LOG`              | `INFO`  | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR`                         |
+| `--pprof`            | `INCUS_COMPOSE_DNS_PPROF`            | `false` | Serve `/debug/pprof`. Not for production                            |
 
-| Flag                    | Env                                     | Default | Description                                               |
-| ----------------------- | --------------------------------------- | ------- | --------------------------------------------------------- |
-| `--ttl`                 | `INCUS_COMPOSE_DNS_TTL`                 | `5`     | TTL (in seconds) for served records (up to 3600)          |
-| `--debounce-window`     | `INCUS_COMPOSE_DNS_DEBOUNCE_WINDOW`     | `250ms` | Quiet period before flushing burst updates                |
-| `--workers`             | `INCUS_COMPOSE_DNS_WORKERS`             | `16`    | Parallel Incus API read workers                           |
-| `--read-timeout`        | `INCUS_COMPOSE_DNS_READ_TIMEOUT`        | `10s`   | Timeout budget for single Incus reads                     |
-| `--sweep-project-delay` | `INCUS_COMPOSE_DNS_SWEEP_PROJECT_DELAY` | `30s`   | Delay between consecutive project sweeps                  |
-| `--sweep-read-delay`    | `INCUS_COMPOSE_DNS_SWEEP_READ_DELAY`    | `5s`    | Delay between instance reads in a sweep                   |
-| `--echo-subnet`         | `INCUS_COMPOSE_DNS_ECHO_SUBNET`         | `false` | Echo back RFC 7871 client subnet                          |
-| `--exclude`             | `INCUS_COMPOSE_DNS_EXCLUDE`             |         | Chain position(s) to leave out (`debounce`, `http`, etc.) |
-| `--log`                 | `INCUS_COMPOSE_DNS_LOG`                 | `INFO`  | Log level (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`)     |
+## Built On CoreDNS
 
-`--ttl` is short on purpose. A fleet moves, and a resolver that cached an
-address for an hour is one handing out an address that has been reassigned.
+The forwarder, the cache and the listener come from CoreDNS, without its
+Corefile. Three things follow from that:
 
-`--exclude` takes `debounce`, `http` and the log positions. The enricher and
-`dns` may not go: without the enricher nothing is ever read, and the process
-would start, answer, and serve nothing.
+- `serve.go` is modeled on `dnsserver.Server.ServeDNS` of CoreDNS. Compare the
+  two by hand when you update CoreDNS.
+- CoreDNS's own metrics, such as `coredns_cache_*`, have an empty `server`
+  label. It is set by a part that does not run here.
+- Any CoreDNS plugin links most of CoreDNS, about 9 MiB. A second one costs next
+  to nothing.
 
-## HTTP Endpoints & Liveness
+A panic in one of these plugins is caught and answered with SERVFAIL. Our own
+code does not do that.
 
-| Path       | Description                                                                     |
-| ---------- | ------------------------------------------------------------------------------- |
-| `/metrics` | Prometheus metrics for all CoreDNS and ievent plugins                           |
-| `/health`  | Liveness check (stream is connected and has processed events recently)          |
-| `/ready`   | Readiness check (fleet has been fully enumerated and the event stream is alive) |
+## See Also
 
-The two answer different questions on purpose. The only sensible response to
-`/health` failing is a restart, and a restart does not fix an Incus that is down
-— it throws away everything held and answers nothing until the fleet has been
-re-read. So **a lost stream is unready, never unhealthy.**
-
-A round does not make it unready. One is always running and the server answers
-from what it published last throughout, so `/ready` stays up and nothing pulls
-the process out of rotation for it.
-
-The fleet is read a name at a time rather than all at once, so those two delays
-are what decides how long a change nothing announced goes unnoticed: roughly
-`--sweep-read-delay` times how many instances there are. There is no safe
-direction: long leaves a wider window for a quirk; short pays for the round and
-the event stream at the same time. The first round after a start or a reconnect
-ignores both and runs flat out, because nothing is served until it lands.
-
-## Known Gaps
-
-- **Upstream metrics label off `metrics.WithServer`**, which reads a context key
-  `core/dnsserver` sets - and nothing here runs it. So `coredns_cache_*` and
-  friends carry `server=""`. Ours does not: `ecs_view` takes the name as a field
-  at construction.
-- **Any upstream plugin links `core/dnsserver`**, because each carries a
-  `setup.go` in its own package and Go compiles a package whole. It is a toll
-  paid once rather than per plugin - `forward` is 408 packages and `cache` 415,
-  nearly the same set - costing 8.7 MiB of binary and nothing at runtime. A
-  `-light` build is `main` with `queryChain` returning nil.
+- [DNS](../dns.md) - using it, labels and commands
+- [ievent](ievent/index.md) - the chain and its plugins
+- [Zone transfers](../dns.md#zone-transfers-axfr-ixfr) - setting up a secondary

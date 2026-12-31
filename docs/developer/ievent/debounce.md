@@ -1,84 +1,42 @@
 # debounce
 
-Collapses a burst of events on one key into two.
+Reduces a burst of events about one instance to two: the first and the last.
 
-## Why It Sits Before The Enricher
+It comes before the [enricher](enricher.md), because the enricher reads from
+Incus for every event it gets. A script that edits ten devices causes ten
+`instance-updated`, and two reads instead of ten.
 
-It sits first, ahead of [the enricher](enricher.md), and that is the whole
-point. An `instance-updated` storm - somebody editing devices, a script walking
-a project - costs two reads rather than one per event. Collapsing _after_ the
-enricher would pay for every event in the burst and throw all but one away.
+```
+events in    1  2  3  4  5  .  .  .  .
+                              \_ window, 250 ms of silence
+events out   1                   5
+```
 
-## Leading And Trailing
+The first event passes at once, so a single change is never late. The last one
+passes when the key was quiet for the window. Those in between are marked as
+dropped and passed on, so [log](log.md) still shows them.
 
-The first event of a burst goes at once, so a lone change is never delayed and
-the common case costs nothing. The last goes when the key has been quiet for the
-window, so whatever the burst settled on is what stands. Everything between them
-is superseded.
+A burst that never stops has at least reported its first event. The enricher's
+[round](enricher.md#the-round) covers the rest.
 
-A burst of one is not reported twice.
+## What Is Debounced
 
-A burst that never goes quiet never closes its window, so its trailing event
-waits. The leading one already went, which is what makes that survivable: an
-instance flapping faster than the window has still been reported once, and the
-enricher's round is what reconciles one that stays that way.
+The key is project and name. An event is held only when all of this is true:
 
-## What Gets Held
+- Nothing dropped it or failed on it before.
+- The chain is warm. Before that, every event counts.
+- Every plugin that wants the action set `Debounce`, see
+  [Wants](index.md#wants).
 
-The key is `project/name`, not the bare name - two projects can reuse a name
-without colliding.
+Any other event for the same key closes the window first. What was held goes out
+before it, so the order stays.
 
-Collapsing needs all three: `Err` still nil (nothing has already dropped or
-failed this event), the chain `ChainWarm` (the fleet has been read whole at
-least once), and `Want.Debounce`. A cold start never collapses - everything
-before the first full sweep goes straight through, in order, so what that first
-sweep reads is everything Incus sent, not whatever survived a window. An event
-already dropped or failed is not held either: it already reports something, so
-delaying it buys nothing.
+## Limits
 
-An event that lands for a key with an open window but does not itself qualify to
-collapse closes that window first and hands on whatever it held, then goes on
-itself - the older event arrived first, so it leaves first.
+| Option      | Default | What it is                                            |
+| ----------- | ------- | ----------------------------------------------------- |
+| `Window`    | 250 ms  | How long a key has to be quiet                        |
+| `InboxSize` | 1024    | Events waiting. When it is full, new ones are dropped |
 
-An event with no name - the source's own, not one Incus sent - carries nothing
-to key on and is never held.
-
-## A Full Inbox Also Drops
-
-`Handle` does not block on a full inbox; it drops the event on the spot, marked
-and handed straight on, same as a superseded one - so the observers after it
-still see it, and see debounce as the reason it is gone.
-
-## What A Command To Finish Does That A Cancelled Context Does Not
-
-A `Command` asking this plugin to finish drains the inbox and closes every open
-window, whatever its deadline, before answering: everything still held gets
-handed on first, the source only hears back once it has. A cancelled context is
-not that - it is an abort, and whatever is still held goes nowhere.
-
-## What May Be Collapsed Is Not Its Decision
-
-It reads `Want.Debounce` off the source's finished table, where **false wins**.
-An action that fires once anyway is not worth the window, and an action somebody
-needs every one of is not collapsed at all.
-
-This plugin is before the enricher and still gets the whole table, which is the
-point of it being the same one for everybody: what may be collapsed is decided
-by plugins that all sit after this one. See [the contract](index.md) for why the
-zero value vetoes.
-
-## Why Drops Travel The Chain
-
-It is the plugin that drops on purpose, and the reason a drop is handed on
-rather than taken out of the chain: a superseded event walks on marked, so
-[log](log.md) and the observers after it still see every event Incus sent, and
-who dropped it.
-
-## Defaults
-
-|             |                                                                                                                         |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `Window`    | 250ms - short enough that a lone change is not noticeably late, long enough that a scripted burst lands inside one      |
-| `InboxSize` | 1024, matched to the Incus client's own event channel: a burst that overruns that was never going to be delivered whole |
-
-It asks the daemon for nothing, so it configures only `Window` and `InboxSize`.
+On a drain it closes all windows and hands on what they held. A cancelled
+context drops it.

@@ -57,7 +57,8 @@ type ClientConfig struct {
 	// Logger to use within this client.
 	Logger *slog.Logger
 
-	// Stdout is the stdout writer to use.
+	// Stdout is the stdout writer to use, wrapped in a SwapWriter by New so
+	// the progress renderer can route it.
 	Stdout io.Writer
 
 	// Stderr is the swappable stderr writer.
@@ -193,7 +194,7 @@ type GlobalClient struct {
 
 	logger *slog.Logger
 
-	stdout    io.Writer
+	stdout    *SwapWriter
 	stderr    *SwapWriter
 	cliConfig *iclient.Config
 
@@ -282,11 +283,19 @@ func New(ctx context.Context, opts ...ClientOption) *GlobalClient {
 		cliConf = iclient.ConfigDefaultConfig()
 	}
 
+	// Stdout becomes swappable like stderr, so the progress renderer can
+	// route the builder's output over its block; the builder is its only
+	// consumer.
+	stdout, ok := config.Stdout.(*SwapWriter)
+	if !ok {
+		stdout = NewSwapWriter(config.Stdout)
+	}
+
 	c := &GlobalClient{
 		ctx:       ctx,
 		config:    config,
 		logger:    config.Logger,
-		stdout:    config.Stdout,
+		stdout:    stdout,
 		stderr:    config.Stderr,
 		cliConfig: cliConf,
 	}
@@ -660,6 +669,11 @@ func (c *GlobalClient) LogInfo(msg string, args ...any) {
 // SwapStderr redirects this client's log output to w.
 func (c *GlobalClient) SwapStderr(w io.Writer) io.Writer {
 	return c.stderr.Swap(w)
+}
+
+// SwapStdout redirects this client's standard output to w.
+func (c *GlobalClient) SwapStdout(w io.Writer) io.Writer {
+	return c.stdout.Swap(w)
 }
 
 // Stdout returns this clients standard output.

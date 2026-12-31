@@ -1,9 +1,8 @@
 # Backup
 
-Copy the project's named volumes into a separate Incus project,
-`<project>-backup`, and keep per-run restore points on them. `down`,
-`down --volumes` and `down --project` never touch that project, which is the
-point of it.
+`backup` copies the named volumes of a project into a separate Incus project,
+`<project>-backup`, and keeps restore points of them. `down` never touches that
+project, not even with `--volumes` or `--project`.
 
 Demo: https://asciinema.org/a/1263992
 
@@ -11,21 +10,23 @@ Demo: https://asciinema.org/a/1263992
 incus-compose backup <subcommand>
 ```
 
-| Subcommand            | Description                                      |
-| --------------------- | ------------------------------------------------ |
-| `create [SERVICE...]` | Copy the volumes and take a restore point        |
-| `list`                | The runs recorded so far                         |
-| `verify [TIMESTAMP]`  | Check a run's restore points are all still there |
-| `restore [TIMESTAMP   | NAME] [SERVICE...]`                              | Put a run's contents back into the project's volumes |
-| `delete [TIMESTAMP]`  | Drop a run, or prune with `--keep-last`          |
+| Subcommand                               | Description                                          |
+| ---------------------------------------- | ---------------------------------------------------- |
+| `create [SERVICE...]`                    | Copy the volumes and take a restore point            |
+| `list`                                   | The runs recorded so far                             |
+| `verify [TIMESTAMP]`                     | Check a run's restore points are all still there     |
+| `restore [TIMESTAMP\|NAME] [SERVICE...]` | Put a run's contents back into the project's volumes |
+| `delete [TIMESTAMP]`                     | Drop a run, or prune with `--keep-last`              |
 
-Every subcommand takes `--pool`, which overrides
-[`x-incus-compose.backup.pool`](../../extras.md#backup). Bind mounts are not
-backed up - use a named volume for anything worth keeping.
+Every subcommand takes `--pool`, which wins over
+[`x-incus-compose.backup.pool`](../../extras.md#backup). It matters most on a
+separate disk.
 
-Each run copies the volume with a refresh, so only what changed moves, and then
-snapshots the copy. The copies themselves are never deleted: they are the base
-the next refresh sends a delta against.
+> **Bind mounts are not backed up.** Use a named volume for anything worth
+> keeping.
+
+Only the first run copies everything. Later ones copy what changed, so the
+copies in the backup project are never deleted.
 
 ## backup create
 
@@ -33,11 +34,11 @@ the next refresh sends a delta against.
 incus-compose backup create [SERVICE...]
 ```
 
-| Option   | Description                                                              |
-| -------- | ------------------------------------------------------------------------ |
-| `--name` | Unique name for this run, shown by `list`                                |
-| `--live` | Copy while the services run, which is crash-consistent rather than clean |
-| `--pool` | Storage pool for the backup volumes                                      |
+| Option   | Description                                                         |
+| -------- | ------------------------------------------------------------------- |
+| `--name` | Unique name for this run, shown by `list`                           |
+| `--live` | Copy while the services run. The copy is like after a power failure |
+| `--pool` | Storage pool for the backup volumes                                 |
 
 Without `--live` the services in scope are stopped for the copy and started
 again afterwards.
@@ -82,7 +83,7 @@ incus-compose backup restore [TIMESTAMP|NAME] [SERVICE...]
 
 | Option      | Description                                         |
 | ----------- | --------------------------------------------------- |
-| `--name`    | Select backup by name instead of timestamp          |
+| `--name`    | The argument is the name of a run, not a timestamp  |
 | `--volume`  | Restore only this volume (repeatable)               |
 | `--dry-run` | Print what would be restored and stop               |
 | `--yes`     | Restore without asking; required without a terminal |
@@ -119,18 +120,6 @@ next time, and says so.
 
 ## Environment variables
 
-Flags given on the command line win. See
-[Environment Variables](../../environment-variables.md) for the resolution order
-and the flags that deliberately have none.
-
-| Command          | Variable                                | Flag          | Description                          |
-| ---------------- | --------------------------------------- | ------------- | ------------------------------------ |
-| all              | `INCUS_COMPOSE_BACKUP_POOL`             | `--pool`      | Storage pool for backup volumes      |
-| `backup list`    | `INCUS_COMPOSE_BACKUP_LIST_FORMAT`      | `--format`    | Output format                        |
-| `backup verify`  | `INCUS_COMPOSE_BACKUP_VERIFY_FORMAT`    | `--format`    | Output format                        |
-| `backup restore` | `INCUS_COMPOSE_BACKUP_RESTORE_VOLUME`   | `--volume`    | Restore only these volumes           |
-| `backup delete`  | `INCUS_COMPOSE_BACKUP_DELETE_KEEP_LAST` | `--keep-last` | Delete every backup but the newest N |
-
-`backup restore --yes` and `backup restore --dry-run` have no variable - see the
-exceptions table in
-[Environment Variables](../../environment-variables.md#cli-configuration).
+`INCUS_COMPOSE_BACKUP_POOL` is `--pool` for all subcommands. The other options
+are named `INCUS_COMPOSE_BACKUP_<SUBCOMMAND>_<FLAG>`, except those that
+[have no variable on purpose](../../environment-variables.md#flags-without-a-variable).

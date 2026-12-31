@@ -3,9 +3,6 @@
 [Gitea](https://about.gitea.com/), a lightweight self-hosted Git service, backed
 by Postgres.
 
-The files for this example are on
-[Github](https://github.com/lxc/incus-compose/tree/main/examples/gitea).
-
 ## The example
 
 Two services: `database` (Postgres) and `gitea`, wired together with

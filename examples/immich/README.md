@@ -2,9 +2,6 @@
 
 [Immich](https://immich.app/), a self-hosted photo and video backup solution.
 
-The files for this example are on
-[Github](https://github.com/lxc/incus-compose/tree/main/examples/immich).
-
 ## The example
 
 Five services, following

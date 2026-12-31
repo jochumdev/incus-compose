@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="incus-compose monochrome logo">
+  <title>incus-compose</title>
+  <g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top plate -->
+    <polygon points="128,32 216,80 128,128 40,80"/>
+    <!-- Middle plate -->
+    <polyline points="40,128 128,176 216,128"/>
+    <!-- Bottom plate -->
+    <polyline points="40,176 128,224 216,176"/>
+  </g>
+</svg>

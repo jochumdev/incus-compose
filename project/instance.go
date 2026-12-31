@@ -1335,10 +1335,12 @@ func instanceVolumeDevices(c *client.Client, p *types.Project, service types.Ser
 	for _, cVol := range service.Volumes {
 		seed := false
 		remote := false
+		var volumeName string
 		if cVol.Extensions != nil {
 			var ext struct {
-				Seed   bool `mapstructure:"seed"`
-				Remote bool `mapstructure:"remote"`
+				Seed   bool   `mapstructure:"seed"`
+				Remote bool   `mapstructure:"remote"`
+				Name   string `mapstructure:"name"`
 			}
 			ok, err := cVol.Extensions.Get("x-incus-compose", &ext)
 			if err != nil {
@@ -1348,6 +1350,7 @@ func instanceVolumeDevices(c *client.Client, p *types.Project, service types.Ser
 			if ok {
 				seed = ext.Seed
 				remote = ext.Remote
+				volumeName = ext.Name
 			}
 		}
 
@@ -1442,7 +1445,21 @@ func instanceVolumeDevices(c *client.Client, p *types.Project, service types.Ser
 						Overwrite: true,
 					})
 				} else {
-					devName := "vol-seed-" + client.SanitizeIncusName(cVol.Source, client.MaxIncusNameLen-10)
+					// Name the volume after the source path relative to the compose
+					// file, so moving the project does not rename the volume. The
+					// absolute path is kept as LegacyName so volumes created by the
+					// old scheme are found before a new one is created.
+					relPath, err := filepath.Rel(p.WorkingDir, cVol.Source)
+					if err != nil {
+						relPath = cVol.Source
+					}
+
+					nameSource := relPath
+					if volumeName != "" {
+						nameSource = volumeName
+					}
+
+					devName := "vol-seed-" + client.SanitizeIncusName(nameSource, client.MaxIncusNameLen-10)
 
 					volConfig := &client.StorageVolumeConfig{
 						Shifted:       shifted,
@@ -1451,9 +1468,11 @@ func instanceVolumeDevices(c *client.Client, p *types.Project, service types.Ser
 						HostPath:      cVol.Source,
 						Pool:          c.Config().DefaultStoragePool,
 						Target:        volTarget,
+						OverrideName:  volumeName,
+						LegacyName:    "bind-" + cVol.Source,
 					}
 
-					v, err := c.Resource(client.KindStorageVolume, "bind-"+cVol.Source, volConfig)
+					v, err := c.Resource(client.KindStorageVolume, "bind-seed-"+relPath, volConfig)
 					if err != nil {
 						errs = errors.Join(errs, err)
 						continue

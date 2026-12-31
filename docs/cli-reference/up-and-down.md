@@ -2,189 +2,149 @@
 
 ## up
 
-Create and start containers.
+Create and start the services.
 
 ```
 incus-compose up [SERVICE...]
 ```
 
-| Option                  | Description                                                                                                                                                                                |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-d`, `--detach`        | Detached mode: run containers in the background                                                                                                                                            |
-| `--recreate`            | Recreate containers even if they exist                                                                                                                                                     |
-| `--no-start`            | Don't start containers after creating; implies `--detach`                                                                                                                                  |
-| `--pull`                | Pull policy: `always` (refresh from the registry), `missing`/`policy` (use the store if present), `never` (never contact a registry; fail when the image is not stored); default: `policy` |
-| `--build`               | Rebuild build-configured service images before starting containers, recreating the instances that use them                                                                                 |
-| `--no-build`            | Do not build images; fail if a required built image is missing                                                                                                                             |
-| `--builder`             | Preferred builder, binary name or absolute path; empty for auto-detect                                                                                                                     |
-| `--no-deps`             | Don't start linked services (depends_on)                                                                                                                                                   |
-| `--timeout`             | Stop/start timeout (default: 1m)                                                                                                                                                           |
-| `--dependency-timeout`  | Max time to wait for `service_healthy` depends_on (default: 5m; `0` = no limit)                                                                                                            |
-| `--scale`               | Scale service: `web=3` (repeatable)                                                                                                                                                        |
-| `--no-dns`              | Don't start or configure DNS for the project                                                                                                                                               |
-| `--dns-image`           | ic-dns image (default: `ghcr.io/lxc/incus-compose/ic-dns:latest`)                                                                                                                          |
-| `--no-healthd`          | Don't create healthd sidecar for healthchecks                                                                                                                                              |
-| `--external-healthd`    | Use an existing (unmanaged) healthd; don't create or look one up                                                                                                                           |
-| `--healthd-image`       | Healthd OCI image; `{version}` is replaced with the incus-compose version                                                                                                                  |
-| `--init`                | Image the `run` helper comes from, fetched here so a one-off works later; `{version}` is replaced with the incus-compose version                                                           |
-| `--healthd-binary`      | Path to local ic-healthd binary (uses images:alpine/edge instead of OCI image)                                                                                                             |
-| `--healthd-incus`       | Incus API URL healthd connects to; overrides `x-incus-compose.healthd.incus`; unset uses `core.https_address`, else the bridge IP                                                          |
-| `--healthd-network`     | Network for healthd; overrides `x-incus-compose.healthd.network`; the bridge of the project it runs in if unset                                                                            |
-| `--healthd-scope`       | `global` (shared daemon in the Incus `incus-compose` project, the default) or `project`; loses to a scope the project already carries                                                      |
-| `--network-driver`      | Network driver to use for project networks: `auto` (default), `ovn`, or `bridge`                                                                                                           |
-| `--network-uplink`      | Uplink network for OVN networks (e.g. `incusbr0`)                                                                                                                                          |
-| `--allow-local-storage` | Allow multi-replica or global deployment on an Incus cluster without a remote/shared storage pool                                                                                          |
+Without `--detach`, `up` shows the logs of the services until you press Ctrl-C,
+which stops them.
 
-Without `--detach`, `up` streams logs from all started services (equivalent to
-running `logs --follow` immediately after). Use `--detach` to return as soon as
-containers are started. `--no-start` implies it: there is nothing to stream logs
-from.
+| Option                 | Description                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `-d`, `--detach`       | Return as soon as the services are started                                                                     |
+| `--no-start`           | Create the instances only, implies `--detach`                                                                  |
+| `--recreate`           | Recreate all instances, changed or not. Without service names also the networks and the project's own sidecars |
+| `--no-deps`            | Leave [linked services](index.md#linked-services) alone, and do not wait for them                              |
+| `--scale`              | Number of instances, `web=3` (repeatable)                                                                      |
+| `--remove-orphans`     | Remove instances of services that are no longer in the compose file                                            |
+| `--timeout`            | Timeout for stopping and starting a service (default: 2m)                                                      |
+| `--dependency-timeout` | How long to wait for `service_healthy` (default: 5m, `0` waits forever)                                        |
 
-For services with `build:`, `up` builds missing images by default. Use `--build`
-to force a rebuild or `--no-build` to require the image to already exist.
-`--build` also recreates the instances of the services whose image it rebuilt -
-a rebuilt image only reaches an instance created from it again. Every other
-service is left alone; `--recreate` is how you recreate the whole project. See
-[Builds](../builds.md) for details.
+**Images**
 
-`up` recreates on the same rule whenever the image a service names in the
-project is no longer the one its instance was created from: the instance is torn
-down and made again from the new one. What replaced the image does not matter -
-`--pull always`, an earlier [`pull`](images.md#pull), or a build - so `pull`
-followed by `up` rolls out a moved tag, as in Docker Compose. Only the project's
-copy counts: a tag that moved on its registry recreates once `pull` or
-`--pull always` fetches it. Naming a different image also changes the service
-config, which recreates it as below.
+| Option       | Description                                                                                                                           |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `--pull`     | `always` asks the registry, `missing` or `policy` (default) only for images the server does not have, `never` fails if one is missing |
+| `--build`    | [Build](../builds.md) again, and [recreate](../builds.md#what-build-recreates) the instances that use the image                       |
+| `--no-build` | Never build, fail if an image is missing                                                                                              |
+| `--builder`  | Preferred builder, a name or an absolute path                                                                                         |
 
-`up` recreates the instances whose service config differs from what they were
-created from. Every instance carries the hash of its service in the
-`user.label.incus-compose.config-hash` label, and `config --hash` prints the
-hash of the current file. The hash covers the service as written, `x-incus` and
-`x-incus-compose` blocks included, but not `build`, `pull_policy`, `scale`,
-`depends_on`, `profiles` or `deploy.replicas`, and not a new image behind an
-unchanged tag (that recreates on the image rule above). Nothing outside the
-service counts either: the top-level `x-incus-compose` block, the network,
-volume, secret and config definitions, and the contents of secret and config
-files. The service is hashed after interpolation, with the project directory
-stripped from resolved paths, so moving the project directory does not mark
-instances changed; changing a variable the file interpolates still does.
-`config --hash '*'` (quoted, or the shell expands it) prints every service.
-Instances created before this version have no label and are never treated as
-changed. `ps` marks drifted instances `(config changed)`.
+**Sidecars, network and storage**
 
-_Since: v1.3.0_
+| Option                  | Description                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--no-healthd`          | Do without [ic-healthd](../healthd.md): no health checks, no restarts                                          |
+| `--external-healthd`    | Use a [healthd of your own](../healthd.md#using-your-own-healthd)                                              |
+| `--healthd-scope`       | `global` (default) or `project`, see [Scope](../healthd.md#scope-one-daemon-or-one-per-project)                |
+| `--healthd-incus`       | URL ic-healthd reaches Incus at                                                                                |
+| `--healthd-network`     | Network ic-healthd is attached to                                                                              |
+| `--healthd-binary`      | Run a local ic-healthd binary in the sidecar, for development                                                  |
+| `--no-dns`              | Do without [ic-dns](../dns.md)                                                                                 |
+| `--network-driver`      | `auto` (default), `ovn` or `bridge`                                                                            |
+| `--network-uplink`      | Uplink for OVN networks, for example `incusbr0`                                                                |
+| `--allow-local-storage` | Allow more than one replica on a cluster [without shared storage](../extras.md#cluster-local-storage-override) |
 
-_Changed in v1.5.2_: Configs and secrets calculate with the hash and paths don't
-matter anymore
+### When an instance is recreated
+
+`up` leaves an instance alone unless something about it changed:
+
+- **Its image.** After a `pull`, a `--pull always` or a build, the image can be
+  another one than the instance was created from. So `pull` followed by `up`
+  rolls out a moved tag. A new image in the registry alone changes nothing.
+- **Its service in the compose file.** Every instance carries a hash of its
+  service. When the hash differs, the instance is recreated, and until then `ps`
+  shows `(config changed)`.
+
+`--recreate` recreates everything.
+
+The hash covers the service after interpolation, with its `x-incus` and
+`x-incus-compose` blocks, and the contents of its configs and secrets. It does
+**not** cover:
+
+- `build`, `pull_policy`, `scale`, `depends_on`, `profiles`, and `replicas`,
+  `update_config` and `rollback_config` in `deploy`
+- anything outside the service: the top-level `x-incus-compose` block and the
+  definitions of networks and volumes
+- where the project lives. Moving the directory recreates nothing
+
+`incus-compose config --hash '*'` prints the hash of every service. The one an
+instance was created from is in its `user.label.incus-compose.config-hash`.
+
+_Since: v1.3.0_. Instances from older versions have no hash and count as
+unchanged.
+
+_Changed in v1.5.2_: the contents of configs and secrets count, their paths do
+not.
 
 ### Image override
 
-An instance can run an image other than its service's, for example after an
-updater, a script or a person ran `incus rebuild` on it. Whoever moves it sets
-two keys, and `up` leaves it on its image:
+Sometimes an instance should run another image than its service, for example
+after an updater ran `incus rebuild` on it. Two keys tell `up` to accept that:
 
-| Key                                    | Value                                                                        |
-| -------------------------------------- | ---------------------------------------------------------------------------- |
-| `user.incus-compose.image-override`    | The image the instance runs instead of its service's                         |
-| `user.incus-compose.image-override-of` | The service image it replaces, as the instance's `user.image_alias` holds it |
+| Key                                    | Value                                                                  |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| `user.incus-compose.image-override`    | The image the instance runs                                            |
+| `user.incus-compose.image-override-of` | The service image it replaces, as in the instance's `user.image_alias` |
 
-```
-incus rebuild <fingerprint of the new image> web-1 --project <project>
-incus config set web-1 --project <project> \
+```bash
+incus-compose incus rebuild <fingerprint of the new image> web-1
+incus-compose incus config set web-1 \
   user.incus-compose.image-override=docker.io/library/busybox:1.37-glibc \
   user.incus-compose.image-override-of=<user.image_alias of web-1>
 ```
 
-The override is in force while both keys are set and `image-override-of` matches
-the image the compose file names. It is then never a reason to recreate the
-instance, not with `--pull always` and not after a `pull`. `--recreate`, and the
-recreate of a service whose image `--build` rebuilt, take the instance down
-first: it comes back from the compose file's image, without the two keys. Once
-the compose file names another image, the override no longer applies, and the
-change of service config recreates the instance from the file's image without
-the two keys.
+The override holds as long as both keys are set and the compose file names the
+same image as `image-override-of`. Then:
 
-A change to the rest of the service config recreates the instance on the
-override, keeping both keys. An override image missing from the project is
-fetched as `--pull` allows. If it cannot be had, `up` fails before it stops the
-instance, which keeps running on the override; a rolling update with
-`failure_action: continue` skips the batch instead. `incus config unset` on the
-two keys hands the instance back to the compose file; the next `up` recreates
-it.
+- a `pull`, or `up --pull always`, does not recreate the instance
+- a change to the rest of the service recreates it on the override, with both
+  keys kept. The image is fetched as `--pull` allows. If that fails, the
+  instance keeps running and `up` fails, or skips the batch when
+  `failure_action` is `continue`
 
-incus-compose does not write the two keys.
+The instance goes back to the image in the compose file with `--recreate`, when
+`--build` built a new image for its service, or when the compose file names
+another image. You can also remove both keys with `incus config unset` and run
+`up`.
+
+incus-compose never sets these keys itself.
 
 ## down
 
-Stop and remove containers. Volumes and the image cache are kept. `--images` (or
-`--rmi`) also removes the per-project image copies - including the image each
-removed instance ran, which an old tag can leave behind. Use `--volumes` to also
-delete volumes while keeping the project, or `--project` to remove everything
-(project and volumes).
+Stop and remove the instances and networks. Volumes and images stay.
 
 ```
 incus-compose down [SERVICE...]
 ```
 
-| Option               | Description                                                                                           |
-| -------------------- | ----------------------------------------------------------------------------------------------------- |
-| `--project`          | Remove the project (and its volumes)                                                                  |
-| `--volumes`          | Also delete volumes, but keep the project                                                             |
-| `--rmi`              | Remove service images, including ones removed instances ran: `local` or `all` (docker compose compat) |
-| `--images`           | Remove known project images, including ones removed instances ran (`--rmi local`)                     |
-| `--timeout`          | Stop timeout (default: 10s)                                                                           |
-| `--no-deps`          | Don't stop linked services (depends_on)                                                               |
-| `--no-networks`      | Don't touch networks                                                                                  |
-| `--external-healthd` | Use an existing (unmanaged) healthd; don't look one up                                                |
-| `--no-healthd`       | Don't stop/remove healthd sidecar                                                                     |
-| `--no-dns`           | Don't stop/remove dns sidecar (project-scoped)                                                        |
+| Option               | Description                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `--volumes`, `-v`    | Delete the volumes too                                                                                  |
+| `--images`           | Delete the project's images too, including old ones an instance still ran. The shared image cache stays |
+| `--rmi`              | `local` or `all`, both the same as `--images`                                                           |
+| `--project`          | Delete the whole Incus project, volumes included                                                        |
+| `--remove-orphans`   | Remove instances of services that are no longer in the compose file                                     |
+| `--timeout`          | Timeout for stopping (default: 2m)                                                                      |
+| `--no-deps`          | Leave [linked services](index.md#linked-services) alone                                                 |
+| `--no-networks`      | Leave the networks alone                                                                                |
+| `--no-healthd`       | Leave the project's own ic-healthd alone                                                                |
+| `--external-healthd` | The project uses a [healthd of your own](../healthd.md#using-your-own-healthd)                          |
+| `--no-dns`           | Leave the project's own ic-dns alone                                                                    |
+| `--scale`            | Number of instances, if it differs from the compose file                                                |
 
-An instance takes its own volumes down with it, so `--volumes` reaches the ones
-[an image declared](../compose-compatibility/volumes.md#image-volumes) as well.
-After a plain `down` the instance is gone and there is nothing left to ask:
-those volumes stay until `--project`, or until the next `up` recreates the
-instance that owns them.
+`down` never touches the shared sidecars.
 
-_Changed in 1.0.0-rc.1_: `--volumes` is now no more an alias for `--project` but
-deletes volumes.
+Volumes that
+[an image declares](../compose-compatibility/volumes.md#image-volumes) are found
+through the instance. After a plain `down` there is no instance left, so a later
+`down --volumes` misses them. They are used again on the next `up`, and
+`down --project` deletes them.
 
 ## Environment variables
 
-Flags given on the command line win. See
-[Environment Variables](../environment-variables.md) for the resolution order
-and the flags that deliberately have none.
-
-| Command   | Variable                              | Flag                    | Description                                                     |
-| --------- | ------------------------------------- | ----------------------- | --------------------------------------------------------------- |
-| `up`      | `INCUS_COMPOSE_UP_NO_START`           | `--no-start`            | Don't start containers after creating                           |
-| `up`      | `INCUS_COMPOSE_UP_TIMEOUT`            | `--timeout`             | Timeout for stopping/starting a service                         |
-| `up`      | `INCUS_COMPOSE_UP_DEPENDENCY_TIMEOUT` | `--dependency-timeout`  | Max wait for `service_healthy` depends_on                       |
-| `up/down` | `INCUS_COMPOSE_SCALE`                 | `--scale`               | Scale SERVICE to NUM instances                                  |
-| `up`      | `INCUS_COMPOSE_UP_PULL`               | `--pull`                | Pull policy                                                     |
-| `up`      | `INCUS_COMPOSE_UP_BUILD`              | `--build`               | Build images before starting                                    |
-| `up`      | `INCUS_COMPOSE_UP_BUILDER`            | `--builder`             | Preferred builder binary or path                                |
-| `up`      | `INCUS_COMPOSE_UP_NO_BUILD`           | `--no-build`            | Do not build images even if missing                             |
-| `up`      | `INCUS_COMPOSE_UP_NO_DEPS`            | `--no-deps`             | Don't start linked services                                     |
-| `up`      | `INCUS_COMPOSE_UP_DETACH`             | `--detach`, `-d`        | Run containers in the background                                |
-| `up/down` | `INCUS_COMPOSE_NO_HEALTHD`            | `--no-healthd`          | Don't create the healthd sidecar                                |
-| `up/down` | `INCUS_COMPOSE_NO_DNS`                | `--no-dns`              | Don't start/configure or remove DNS                             |
-| `up`      | `INCUS_COMPOSE_DNS_IMAGE`             | `--dns-image`           | ic-dns image                                                    |
-| `up`      | `INCUS_COMPOSE_EXTERNAL_HEALTHD`      | `--external-healthd`    | Use healthd but don't create/look it up                         |
-| `up`      | `INCUS_COMPOSE_HEALTHD_IMAGE`         | `--healthd-image`       | Healthd OCI image                                               |
-| `up`      | `INCUS_COMPOSE_HEALTHD_BINARY`        | `--healthd-binary`      | Local ic-healthd binary path                                    |
-| `up`      | `INCUS_COMPOSE_HEALTHD_INCUS`         | `--healthd-incus`       | Incus API URL for the sidecar                                   |
-| `up`      | `INCUS_COMPOSE_HEALTHD_NETWORK`       | `--healthd-network`     | Network for the sidecar                                         |
-| `up`      | `INCUS_COMPOSE_HEALTHD_SCOPE`         | `--healthd-scope`       | `global` or `project`                                           |
-| `up`      | `INCUS_COMPOSE_NETWORK_DRIVER`        | `--network-driver`      | Network driver (`auto`, `ovn`, `bridge`)                        |
-| `up`      | `INCUS_COMPOSE_NETWORK_UPLINK`        | `--network-uplink`      | Uplink network for OVN networks                                 |
-| `up`      | `INCUS_COMPOSE_ALLOW_LOCAL_STORAGE`   | `--allow-local-storage` | Allow multi-replica or global deployment without shared storage |
-| `down`    | `INCUS_COMPOSE_DOWN_RMI`              | `--rmi`                 | Remove images used by services                                  |
-| `down`    | `INCUS_COMPOSE_DOWN_IMAGES`           | `--images`              | Remove known images from the project                            |
-| `down`    | `INCUS_COMPOSE_DOWN_TIMEOUT`          | `--timeout`             | Timeout for stopping                                            |
-| `down`    | `INCUS_COMPOSE_DOWN_NO_DEPS`          | `--no-deps`             | Don't stop linked services                                      |
-| `down`    | `INCUS_COMPOSE_EXTERNAL_HEALTHD`      | `--external-healthd`    | Use healthd but don't look it up                                |
-| `down`    | `INCUS_COMPOSE_DOWN_NO_NETWORKS`      | `--no-networks`         | Don't touch networks                                            |
-
-`up --recreate` and `down --project`/`--volumes` have no variable - see the
-exceptions table in
-[Environment Variables](../environment-variables.md#cli-configuration).
+Every option except `up --recreate`, `down --project` and `down --volumes` can
+also be set with a variable, named `INCUS_COMPOSE_<COMMAND>_<FLAG>`. See
+[Environment Variables](../environment-variables.md#cli-configuration) for the
+ones that several commands share.

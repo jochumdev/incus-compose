@@ -24,6 +24,7 @@ type progressRenderer struct {
 
 	mu        sync.Mutex
 	logWriter io.Writer
+	outWriter io.Writer
 	attached  map[*client.Client]bool
 	stopped   bool
 	hasError  bool
@@ -54,14 +55,15 @@ func newProgressRenderer(out io.Writer, mode string, noColor bool, operation str
 	}
 }
 
-// StartGlobal activates the processor, routes logs when the stream is owned by
-// the block, and registers the global progress callback.
+// StartGlobal activates the processor, routes logs and standard output when
+// the stream is owned by the block, and registers the global progress callback.
 func (p *progressRenderer) StartGlobal(ctx context.Context, gc *client.GlobalClient) {
 	p.proc.Start(ctx, p.operation)
 
 	if progress.IsTTY(p.proc) || p.mode == "json" {
 		p.mu.Lock()
 		p.logWriter = gc.SwapStderr(p.proc.Writer())
+		p.outWriter = gc.SwapStdout(p.proc.Writer())
 		p.mu.Unlock()
 	}
 
@@ -97,7 +99,7 @@ func (p *progressRenderer) Start(ctx context.Context, c *client.Client) {
 }
 
 // StopGlobal detaches the progress handler, flushes the final frame, and
-// restores stderr routing.
+// restores output routing.
 func (p *progressRenderer) StopGlobal(gc *client.GlobalClient) {
 	p.mu.Lock()
 	if p.stopped {
@@ -107,7 +109,9 @@ func (p *progressRenderer) StopGlobal(gc *client.GlobalClient) {
 	p.stopped = true
 	hasError := p.hasError
 	logWriter := p.logWriter
+	outWriter := p.outWriter
 	p.logWriter = nil
+	p.outWriter = nil
 	p.mu.Unlock()
 
 	gc.SetProgressHandler(nil)
@@ -116,10 +120,13 @@ func (p *progressRenderer) StopGlobal(gc *client.GlobalClient) {
 	if logWriter != nil {
 		gc.SwapStderr(logWriter)
 	}
+	if outWriter != nil {
+		gc.SwapStdout(outWriter)
+	}
 }
 
 // Stop detaches the progress handler, flushes the final frame, and restores
-// stderr routing.
+// output routing.
 func (p *progressRenderer) Stop(c *client.Client) {
 	p.StopGlobal(c.Global())
 }

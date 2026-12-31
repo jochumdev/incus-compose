@@ -1,59 +1,40 @@
 # Extensions
 
-`incus-compose` groups its commands into two categories, and `--help` shows the
-split. The **compose** category is the `docker compose` verbs. Everything here
-is in the **extensions** category: it has no `docker compose` counterpart, or it
-does the job better than the counterpart does.
+Commands that `docker compose` does not have.
 
-| Command                         | Does                                                |
-| ------------------------------- | --------------------------------------------------- |
-| [`backup`](backup.md)           | Snapshot project data volumes into a backup project |
-| [`list`](#list)                 | List resources - the one to reach for over `ps`     |
-| [`port-forward`](#port-forward) | Forward a local TCP port into an instance           |
-| [`incus`](#incus)               | Run an `incus` command in the project context       |
-| [`healthd`](#healthd)           | Manage the ic-healthd sidecar                       |
-| [`dns`](#dns)                   | Manage the ic-dns sidecar                           |
-| [`self-update`](#self-update)   | Update incus-compose to the latest release          |
+| Command                         | Does                                         |
+| ------------------------------- | -------------------------------------------- |
+| [`backup`](backup.md)           | Back up and restore the volumes of a project |
+| [`list`](#list)                 | List everything in the project               |
+| [`port-forward`](#port-forward) | Forward a local port into an instance        |
+| [`incus`](#incus)               | Run an `incus` command in the project        |
+| [`healthd`](#healthd)           | Manage the ic-healthd sidecar                |
+| [`dns`](#dns)                   | Manage the ic-dns sidecar                    |
+| [`self-update`](#self-update)   | Update incus-compose                         |
 
 ## list
 
-List project resources. This is the one to reach for: `ps` is the
-`docker compose`-compatible variant and reports instances only, where `list`
-reports the project as a whole and knows about the ic-healthd sidecar.
+List the resources of the project, with the health of the instances and the
+sidecar that watches them. [`ps`](../inspect.md#ps) lists instances only, as
+`docker compose` does.
 
 ```
 incus-compose list [SERVICE...]
 ```
 
-| Option         | Description                                                        |
-| -------------- | ------------------------------------------------------------------ |
-| `--format`     | table (default), compact, yaml, json; `,noheader` drops the header |
-| `--no-healthd` | Exclude the ic-healthd sidecar from the output                     |
-
-The `IMAGE` column shows the compose image for each service. The ic-healthd
-sidecar is listed by default; its image is resolved from the instance's stored
-metadata. Pass `--no-healthd` to omit it.
-
-_Changed in 1.0.0-rc.1_: healthd is listed by default.
+| Option         | Description                                                                  |
+| -------------- | ---------------------------------------------------------------------------- |
+| `--format`     | `table` (default), `compact`, `yaml` or `json`; `,noheader` drops the header |
+| `--no-healthd` | Leave out the ic-healthd sidecar                                             |
 
 ## port-forward
 
-Forward a local TCP port into an instance, published or not.
+Forward a local TCP port into an instance. The port does not have to be
+published, so you can reach a database without opening it to the network.
 
 ```
 incus-compose port-forward [options] SERVICE TARGET_PORT [LISTEN_PORT]
 ```
-
-| Option      | Description                                                          |
-| ----------- | -------------------------------------------------------------------- |
-| `--index`   | Index of the container if service has multiple replicas (default: 0) |
-| `--dry-run` | Print the `incus` command instead of running it                      |
-
-This has no `docker compose` counterpart. It runs a local TCP listener and
-forwards every connection made to it into the instance, so it reaches a port
-that was never published - a database you did not want on the host, for
-instance. `LISTEN_PORT` defaults to `TARGET_PORT`, and either port can be
-prefixed with an address to use, IPv6 in square brackets:
 
 ```bash
 incus-compose port-forward db 5432          # 127.0.0.1:5432 -> 5432 in db
@@ -61,95 +42,61 @@ incus-compose port-forward db 5432 15432    # 127.0.0.1:15432 -> 5432 in db
 incus-compose port-forward db 5432 0.0.0.0:15432
 ```
 
-Like `exec`, it shells out to your local `incus` client and targets the instance
-via `INCUS_PROJECT`.
+| Option      | Description                                     |
+| ----------- | ----------------------------------------------- |
+| `--index`   | Which replica, counted from 0 (default: 0)      |
+| `--dry-run` | Print the `incus` command instead of running it |
+
+`LISTEN_PORT` defaults to `TARGET_PORT`. Either can have an address in front,
+IPv6 in square brackets. The command uses your local `incus` client and runs
+until you press Ctrl-C.
 
 _Since: v1.3.0_
 
 ## incus
 
-Run any `incus` command scoped to the current compose project. All flags and
-arguments are passed through verbatim; only `INCUS_PROJECT` is injected.
+Run any `incus` command in the project. It is the same as
+`INCUS_PROJECT=<project> incus COMMAND`.
 
 ```
 incus-compose incus COMMAND [ARGS...]
 ```
 
-Examples:
-
 ```bash
-incus-compose incus list                        # list instances in this project
-incus-compose incus config show web-1           # show instance config
+incus-compose incus list
+incus-compose incus config show web-1
 incus-compose incus config set web-1 limits.memory 512MiB
 incus-compose incus exec web-1 -- bash
 ```
 
-Equivalent to `INCUS_PROJECT=<project> incus COMMAND [ARGS...]`.
-
 ## healthd
 
-Manage the ic-healthd sidecar. See [Health Checking](../../healthd.md) for full
-details.
+Manage the ic-healthd sidecar.
 
-```
-incus-compose healthd <subcommand>
-```
+| Subcommand | Description                                               |
+| ---------- | --------------------------------------------------------- |
+| `status`   | State, addresses and metrics                              |
+| `logs`     | The log, `--follow` to keep reading                       |
+| `up`       | Create the sidecar, or replace one running an older image |
+| `down`     | Stop and remove it, `--force` to do so without asking     |
+| `restart`  | Restart the container                                     |
+| `reload`   | Read everything from Incus again                          |
 
-| Subcommand        | Description                                               |
-| ----------------- | --------------------------------------------------------- |
-| `logs [--follow]` | Stream the ic-healthd container log                       |
-| `reload`          | Send SIGHUP to the ic-healthd process                     |
-| `restart`         | Restart the ic-healthd container                          |
-| `status`          | Print the status, IP addresses, and metrics of healthd    |
-| `up`              | Create the sidecar, or replace one running an older image |
-| `down [--force]`  | Stop and remove the sidecar                               |
-
-Each follows the project's scope, so in a `global`-scope project they act on the
-shared daemon in the Incus `incus-compose` project. With no compose file present
-they all act on the shared daemon directly: `healthd up` creates one, the rest
-fail with `no ic-healthd is running` when there is none. `healthd down` asks
-first when other projects rely on that daemon; `--force` skips the question and
-is required without a terminal.
-
-_Since: v1.3.0_: `healthd status`.
-
-`healthd status` prints the healthd sidecar's status, IP addresses, and
-optionally Prometheus metrics:
-
-| Option      | Description                                     | Default |
-| ----------- | ----------------------------------------------- | ------- |
-| `--format`  | Output format: `text` or `json`                 | `text`  |
-| `--port`    | HTTP port to query on the sidecar               | `9153`  |
-| `--metrics` | Include Prometheus metrics in the status report | `false` |
-
-`healthd up` also accepts `--image`, `--binary`, `--incus`, `--network`,
-`--scope`, `--pull` and `--timeout`. See
-[Health Checking - Scope](../../healthd.md#scope-one-daemon-or-one-per-project)
-and [Network Configuration](../../healthd.md#network-configuration).
+See [Managing the sidecar](../../healthd.md#managing-the-sidecar) for the
+options, and for which sidecar the commands act on.
 
 ## dns
 
-Manage the ic-dns sidecar. See [DNS](../../dns.md) for full details.
+Manage the ic-dns sidecar.
 
-```
-incus-compose dns <subcommand>
-```
+| Subcommand | Description                                           |
+| ---------- | ----------------------------------------------------- |
+| `status`   | State, addresses and metrics                          |
+| `logs`     | The log, `--follow` to keep reading                   |
+| `up`       | Create or recreate the sidecar                        |
+| `down`     | Stop and remove it, `--force` to do so without asking |
 
-| Subcommand        | Description                                           |
-| ----------------- | ----------------------------------------------------- |
-| `logs [--follow]` | Stream the ic-dns container log                       |
-| `status`          | Print the status, IP addresses, and metrics of ic-dns |
-| `up`              | Create or recreate the ic-dns sidecar                 |
-| `down [--force]`  | Stop and remove the ic-dns sidecar                    |
-
-`dns status` prints the ic-dns sidecar's status, IP addresses, and optionally
-Prometheus metrics:
-
-| Option      | Description                                     | Default |
-| ----------- | ----------------------------------------------- | ------- |
-| `--format`  | Output format: `text` or `json`                 | `text`  |
-| `--port`    | HTTP port to query on the sidecar               | `9153`  |
-| `--metrics` | Include Prometheus metrics in the status report | `false` |
+See [DNS](../../dns.md) for the options.
 
 ## self-update
 
@@ -159,76 +106,34 @@ Update incus-compose to the latest release from GitHub.
 incus-compose self-update
 ```
 
-| Option          | Description                                                                               |
-| --------------- | ----------------------------------------------------------------------------------------- |
-| `--draft`       | Also consider draft releases when checking for updates (works only with GITHUB_TOKEN set) |
-| `--pre-release` | Also consider pre-releases when checking for updates                                      |
+| Option          | Description                               |
+| --------------- | ----------------------------------------- |
+| `--pre-release` | Consider pre-releases too                 |
+| `--draft`       | Consider drafts too, needs `GITHUB_TOKEN` |
 
-This command is only available when both conditions are met:
+The command exists only when the binary is a release and you can write to its
+directory. It downloads the release for your system from
+[lxc/incus-compose](https://github.com/lxc/incus-compose), compares it with the
+`checksums.txt` of the release, and replaces the binary only if they match.
 
-1. The binary was built with a release version (not `latest` / development
-   builds)
-2. The binary file is writable by the current user
-
-When available, `self-update` checks the
-[lxc/incus-compose](https://github.com/lxc/incus-compose) GitHub releases for a
-newer version matching the current OS and architecture. If a newer version is
-found, the binary is replaced in-place. If you are already on the latest
-version, no action is taken.
-
-The download is verified: the archive's sha256 has to match the release's
-`checksums.txt`, and the binary is replaced only after it does. A release
-without `checksums.txt`, or one whose archive does not match it, is refused and
-the binary stays as it is. GitHub attestations cover every file listed in
-`checksums.txt`, for anyone who wants provenance on top of integrity:
+To check where a download comes from as well, use the GitHub attestations:
 
 ```bash
 gh attestation verify incus-compose_<version>_<os>_<arch>.tar.gz --repo lxc/incus-compose
 ```
 
-A `GITHUB_TOKEN` in the environment raises the 60 requests per hour GitHub
-grants unauthenticated callers.
+Set `GITHUB_TOKEN` if you run into the rate limit of GitHub.
 
-_Changed v1.0.0: the `--drafts` option has been added_
-
-_Changed v1.5.0: the download is verified against the release's `checksums.txt`_
+_Changed in v1.5.0_: the download is verified.
 
 ## Environment variables
 
-Flags given on the command line win. See
-[Environment Variables](../../environment-variables.md) for the resolution order
-and the flags that deliberately have none.
+Every option except `port-forward --dry-run` can also be set with a variable,
+named `INCUS_COMPOSE_<COMMAND>_<FLAG>`. See
+[Environment Variables](../../environment-variables.md#cli-configuration) for
+the ones that several commands share.
 
-| Command           | Variable                                | Flag             | Description                                         |
-| ----------------- | --------------------------------------- | ---------------- | --------------------------------------------------- |
-| `list`            | `INCUS_COMPOSE_LIST_FORMAT`             | `--format`       | Output format: `table`, `compact`, `yaml` or `json` |
-| `list`            | `INCUS_COMPOSE_NO_HEALTHD`              | `--no-healthd`   | Don't list the healthd sidecar                      |
-| `port-forward`    | `INCUS_COMPOSE_PORT_FORWARD_INDEX`      | `--index`        | Replica index if service is scaled                  |
-| `healthd up`      | `INCUS_COMPOSE_HEALTHD_IMAGE`           | `--image`        | Healthd OCI image                                   |
-| `healthd up`      | `INCUS_COMPOSE_HEALTHD_BINARY`          | `--binary`       | Local ic-healthd binary path                        |
-| `healthd up`      | `INCUS_COMPOSE_HEALTHD_INCUS`           | `--incus`        | Incus API URL for the sidecar                       |
-| `healthd up`      | `INCUS_COMPOSE_HEALTHD_NETWORK`         | `--network`      | Network for the sidecar (project scope)             |
-| `healthd up`      | `INCUS_COMPOSE_HEALTHD_SCOPE`           | `--scope`        | `global` or `project`                               |
-| `healthd up`      | `INCUS_COMPOSE_HEALTHD_PULL`            | `--pull`         | Pull policy                                         |
-| `healthd up`      | `INCUS_COMPOSE_HEALTHD_TIMEOUT`         | `--timeout`      | Timeout for stopping                                |
-| `healthd down`    | `INCUS_COMPOSE_HEALTHD_IMAGE`           | `--image`        | Healthd OCI image                                   |
-| `healthd down`    | `INCUS_COMPOSE_HEALTHD_DOWN_FORCE`      | `--force`        | Stop a shared daemon without asking                 |
-| `healthd down`    | `INCUS_COMPOSE_HEALTHD_TIMEOUT`         | `--timeout`      | Timeout for stopping                                |
-| `healthd logs`    | `INCUS_COMPOSE_HEALTHD_LOGS_FOLLOW`     | `--follow`, `-f` | Follow log output                                   |
-| `healthd restart` | `INCUS_COMPOSE_HEALTHD_RESTART_TIMEOUT` | `--timeout`      | Timeout for stopping                                |
-| `healthd status`  | `INCUS_COMPOSE_HEALTHD_STATUS_FORMAT`   | `--format`       | Output format: `text` or `json`                     |
-| `healthd status`  | `INCUS_COMPOSE_HEALTHD_HTTP_PORT`       | `--port`         | HTTP port to query (default: 9153)                  |
-| `healthd status`  | `INCUS_COMPOSE_HEALTHD_STATUS_METRICS`  | `--metrics`      | Include Prometheus metrics in output                |
-| `dns status`      | `INCUS_COMPOSE_DNS_STATUS_FORMAT`       | `--format`       | Output format: `text` or `json`                     |
-| `dns status`      | `INCUS_COMPOSE_DNS_HTTP_PORT`           | `--port`         | HTTP port to query (default: 9153)                  |
-| `dns status`      | `INCUS_COMPOSE_DNS_STATUS_METRICS`      | `--metrics`      | Include Prometheus metrics in output                |
-| `self-update`     | `INCUS_COMPOSE_SELF_UPDATE_DRAFT`       | `--draft`        | Also consider draft releases                        |
-| `self-update`     | `INCUS_COMPOSE_SELF_UPDATE_PRE_RELEASE` | `--pre-release`  | Also consider pre-releases                          |
-
-`port-forward --dry-run` has no variable - see the exceptions table in
-[Environment Variables](../../environment-variables.md#cli-configuration).
-
-The `healthd` rows are the `incus-compose healthd <subcommand>` management
-commands, distinct from `up`'s own `--healthd-*` flags. The daemon itself reads
-a further set of variables - see
-[The ic-healthd daemon](../../environment-variables.md#the-ic-healthd-daemon).
+The options of `healthd up` and `dns up` leave out the `up`, as in
+`INCUS_COMPOSE_HEALTHD_NETWORK` and `INCUS_COMPOSE_DNS_NETWORK`. `--timeout` is
+the same for `up` and `down`, and `--port` of `status` is
+`INCUS_COMPOSE_HEALTHD_HTTP_PORT` and `INCUS_COMPOSE_DNS_HTTP_PORT`.

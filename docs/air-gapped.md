@@ -2,24 +2,25 @@
 
 `incus-compose pull` is the only command that needs a registry. Everything after
 it - `up`, `down`, `start`, `stop`, `restart`, `exec`, `run`, `backup` - works
-against the local image store, so a project can be pulled on a connected machine
-and run on a disconnected one.
+from the images on the Incus server, so a server you pulled to once can run the
+project disconnected.
 
 ## What needs fetching
 
-Three images, not one. Two of them are easy to forget, because nothing in the
-compose file names them:
+The images of your services, and three that nothing in the compose file names:
 
-| Image              | Comes from                             | Point it elsewhere with                                       |
-| ------------------ | -------------------------------------- | ------------------------------------------------------------- |
-| Service images     | `image:` in the compose file           | an Incus remote, see [Mirrors](#mirrors-the-middle-ground)    |
-| ic-healthd sidecar | `ghcr.io/lxc/incus-compose/ic-healthd` | `--healthd-image`, `INCUS_COMPOSE_HEALTHD_IMAGE`              |
-| The `run` helper   | `ghcr.io/lxc/incus-compose/ic-sleep`   | `--init`, `x-incus-compose.init`, `INCUS_COMPOSE_SLEEP_IMAGE` |
+| Image              | Comes from                             | Point it elsewhere with                                    |
+| ------------------ | -------------------------------------- | ---------------------------------------------------------- |
+| Service images     | `image:` in the compose file           | an Incus remote, see [Mirrors](#mirrors-the-middle-ground) |
+| ic-healthd sidecar | `ghcr.io/lxc/incus-compose/ic-healthd` | `INCUS_COMPOSE_HEALTHD_IMAGE`                              |
+| ic-dns sidecar     | `ghcr.io/lxc/incus-compose/ic-dns`     | `INCUS_COMPOSE_DNS_IMAGE`                                  |
+| The `run` helper   | `ghcr.io/lxc/incus-compose/ic-sleep`   | `INCUS_COMPOSE_SLEEP_IMAGE`                                |
 
-`pull` fetches all three, but only _warns_ on the last two - see
-[How the exit code is obtained](cli-reference/exec-run-and-cp.md#how-the-exit-code-is-obtained).
-That warning is the only notice you get that `incus-compose run` will fail
-later, disconnected, so do not let it scroll past.
+`pull` fetches all of them. When one of the last three fails it only _warns_,
+and that warning is the only notice you get that `up` or `run` will fail later,
+disconnected. See
+[How the exit code is obtained](cli-reference/exec-run-and-cp.md#how-the-exit-code-is-obtained)
+for what the `run` helper does.
 
 ## Pull while connected
 
@@ -77,15 +78,16 @@ registries with `incus remote add` overrides its built-in address, so
 compose file does not change. See
 [Images](compose-compatibility/differences.md#images) for the commands,
 resolution and registry authentication, and
-[OCI Registry Cache](examples/oci-registry-cache.md) for running the
-pull-through cache itself on Incus.
+[OCI Registry Cache](https://github.com/lxc/incus-compose/tree/main/examples/oci-registry-cache)
+for running the pull-through cache itself on Incus.
 
-The two incus-compose images need the same treatment, since `ghcr.io` is a
+The three incus-compose images need the same treatment, since `ghcr.io` is a
 different upstream:
 
 ```bash
 export INCUS_COMPOSE_HEALTHD_IMAGE=registry.example.com/incus-compose/ic-healthd:{version}
-export INCUS_COMPOSE_INIT_IMAGE=registry.example.com/incus-compose/ic-sleep:{version}
+export INCUS_COMPOSE_DNS_IMAGE=registry.example.com/incus-compose/ic-dns:{version}
+export INCUS_COMPOSE_SLEEP_IMAGE=registry.example.com/incus-compose/ic-sleep:{version}
 ```
 
 `{version}` is replaced with the incus-compose version, so one value survives an
@@ -94,8 +96,7 @@ upgrade.
 ## What does not work disconnected
 
 - **`build:` services** still need whatever their Dockerfile pulls. The builder
-  is Podman or Docker and its base-image freshness is its own concern - see
-  [Builds](builds.md).
+  decides itself when to refresh a base image - see [Builds](builds.md).
 - **A cluster mixing CPU architectures** cannot run `incus-compose run` - see
   [How the exit code is obtained](cli-reference/exec-run-and-cp.md#how-the-exit-code-is-obtained).
 - **`self-update`** reaches GitHub by definition.

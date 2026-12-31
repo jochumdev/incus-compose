@@ -1,124 +1,40 @@
 # DNS (ic-dns)
 
-`incus-compose` provides automatic, real-time DNS resolution for your compose
-fleet through the `ic-dns` sidecar. Sourced directly from the Incus API and kept
-synchronized by its event stream, it delivers split-horizon DNS with one zone
-per project — without manual zone files or server reloads.
+`ic-dns` is the sidecar that answers for your services: `db` finds the database,
+in every project, without any setup. It reads the names and addresses from the
+Incus API and follows its events, so scaling or restarting a service shows up
+right away.
 
-> **Enabled by default.** When you run `incus-compose up`, the tool
-> automatically brings up `ic-dns`, assigns the project zone
-> (`<project>.incus`), and sets `oci.dns.nameservers` and `oci.dns.search` on
-> every instance. All services and containers can resolve each other out of the
-> box.
+It is on by default. `up` starts it, gives the project its own zone,
+`<project>.incus`, and points every instance at it. Turn it off with
+`up --no-dns` or `x-incus-compose.dns.disabled: true`.
 
 ```mermaid
-flowchart TD
-    subgraph Incus["Incus Host"]
-        API["Incus API & Lifecycle Events"]
-    end
-
-    subgraph Sidecar["DNS Sidecar (ic-dns)"]
-        ENRICHER["ievent Enricher / Cache"]
-        DNS["CoreDNS Server (:53)"]
-        ENRICHER -->|"real-time zone updates"| DNS
-    end
-
-    subgraph Project["Compose Project Network"]
-        CLIENT["client instance"]
-        WEB["web instance (10.90.190.10)"]
-    end
-
-    API -->|"lifecycle event stream"| ENRICHER
-    CLIENT -->|"1. DNS query: web.shop.incus"| DNS
-    DNS -->|"2. Answer: 10.90.190.10"| CLIENT
-    CLIENT -.->|"3. Direct connection"| WEB
+flowchart LR
+    API["Incus API<br/>and events"] -->|"keeps the zones current"| DNS["ic-dns"]
+    CLIENT["client instance"] -->|"1. web?"| DNS
+    DNS -->|"2. 10.90.190.10"| CLIENT
+    CLIENT -.->|"3. connects directly"| WEB["web instance<br/>10.90.190.10"]
 ```
 
----
+## Names an instance answers to
 
-## Quick Start & Management (`incus-compose dns *`)
+| Name                                   | Comes from                                            | Answers with                  |
+| -------------------------------------- | ----------------------------------------------------- | ----------------------------- |
+| `<instance>.<zone>`                    | the instance, such as `web-1`                         | its addresses                 |
+| `<service>.<zone>`                     | the service, or the label `user.label.dns.service`    | the addresses of all replicas |
+| `<alias>.<zone>`, or any absolute name | `aliases` in the compose file, or the label `aliases` | a CNAME to the instance       |
+| reverse lookup of an address           | every address on the instance's networks              | the name of the instance      |
 
-Manage the `ic-dns` sidecar directly using the `incus-compose dns` command
-group:
+Inside a project the short name is enough: `db` works as well as
+`db.shop.incus`.
 
-| Command                                   | Description                                                        |
-| ----------------------------------------- | ------------------------------------------------------------------ |
-| [`incus-compose dns status`](#dns-status) | Print the status, IP addresses, readiness, and metrics of `ic-dns` |
-| [`incus-compose dns logs`](#dns-logs)     | Stream or inspect the `ic-dns` sidecar container logs              |
-| [`incus-compose dns up`](#dns-up)         | Create or recreate the `ic-dns` sidecar container                  |
-| [`incus-compose dns down`](#dns-down)     | Stop and remove the `ic-dns` sidecar container                     |
-
-### Common CLI Operations
-
-Check if the DNS sidecar is running and ready:
-
-```bash
-incus-compose dns status
-```
-
-```text
-Status: ready
-IPv4: 10.90.190.53
-IPv6: fd42::53
-```
-
-Include Prometheus metrics in the status report:
-
-```bash
-incus-compose dns status --metrics
-```
-
-Stream live queries and events from the daemon:
-
-```bash
-incus-compose dns logs --follow
-```
-
-Explicitly spin up or recreate the daemon (e.g. after updating an image or
-config):
-
-```bash
-incus-compose dns up
-```
-
-Recreate the daemon with trace-level logging:
-
-```bash
-incus-compose --trace dns up
-```
-
-Stop and tear down the sidecar:
-
-```bash
-incus-compose dns down
-```
-
-Opt out of DNS during stack deployment:
-
-```bash
-incus-compose up --no-dns
-```
-
----
-
-## Compose Configuration (`x-incus-compose.dns`)
-
-Configure DNS behavior directly in your `compose.yaml` using the top-level
-`x-incus-compose.dns` extension:
+## Configuration
 
 ```yaml
 x-incus-compose:
   dns:
-    disabled: false
-    scope: global
     zone: shop.example.org
-    network: custom-net
-    ipv4_address: 10.0.0.2
-    ipv6_address: fd42::2
-    no_metrics: false
-    allow_transfer:
-      - 192.168.1.0/24
-      - 10.0.0.53/32
     forwarders:
       - 1.1.1.1
       - 8.8.8.8
@@ -130,26 +46,22 @@ services:
       default:
         aliases:
           - api.shop.example.org
-
-  client:
-    image: docker.io/busybox:glibc
-    command: ["sleep", "infinity"]
 ```
 
-### Options Reference
-
-| Key              | Type            | Default            | Description                                                                                                                                                                           |
-| ---------------- | --------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `disabled`       | boolean         | `false`            | Disable DNS sidecar creation and DNS configuration for the project. Equivalent to `--no-dns` on `incus-compose up`.                                                                   |
-| `scope`          | string          | `global`           | Sidecar lifecycle scope: `global` (one shared daemon in the `incus-compose` project) or `project` (a dedicated sidecar scoped to this project).                                       |
-| `zone`           | string          | `<project>.incus`  | Custom DNS zone domain for the project, replacing the default `<project>.<suffix>`.                                                                                                   |
-| `network`        | string          | project network    | Network attachment for the DNS sidecar.                                                                                                                                               |
-| `ipv4_address`   | string          | auto               | Static IPv4 address assigned to the DNS sidecar instance.                                                                                                                             |
-| `ipv6_address`   | string          | auto               | Static IPv6 address assigned to the DNS sidecar instance.                                                                                                                             |
-| `no_metrics`     | boolean         | `false`            | Disable the HTTP Prometheus `/metrics` endpoint on the sidecar.                                                                                                                       |
-| `allow_transfer` | list of strings | `[]`               | CIDR prefix(es) permitted to perform zone transfers (AXFR/IXFR). Configures `--allow-transfer` on the sidecar and automatically stamps `user.label.dns.transfer=true` on the project. |
-| `transfer`       | boolean         | `false`            | Explicitly opt the project zone into transfers (`user.label.dns.transfer=true`) without configuring sidecar CIDRs (useful when sharing a global sidecar).                             |
-| `forwarders`     | list of strings | `/etc/resolv.conf` | Upstream DNS server(s) (`ip`, `ip:port`, or `resolv.conf` path) for external domains. Defaults to the sidecar's `/etc/resolv.conf` when omitted or empty.                             |
+| Key              | Default               | Description                                                                                            |
+| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------ |
+| `disabled`       | `false`               | No sidecar and no DNS settings for this project, like `--no-dns`                                       |
+| `scope`          | `global`              | `global` shares one sidecar in the Incus project `incus-compose`; `project` gives this project its own |
+| `zone`           | `<project>.incus`     | The zone of this project                                                                               |
+| `forwarders`     | `/etc/resolv.conf`    | Where other names are looked up: `ip`, `ip:port` or the path of a `resolv.conf`                        |
+| `network`        | the project's network | Network the sidecar is attached to                                                                     |
+| `ipv4_address`   | automatic             | Static IPv4 address of the sidecar                                                                     |
+| `ipv6_address`   | automatic             | Static IPv6 address of the sidecar                                                                     |
+| `incus`          | detected              | URL the sidecar reaches Incus at. On a cluster, use a host name that resolves to all members           |
+| `x-incus`        | -                     | Raw Incus instance config for the sidecar, such as `limits.memory`                                     |
+| `no_metrics`     | `false`               | Turn off the Prometheus endpoint                                                                       |
+| `allow_transfer` | none                  | CIDRs that may ask for a [zone transfer](#zone-transfers-axfr-ixfr). Also opts this project's zone in  |
+| `transfer`       | `false`               | Opt this project's zone in to transfers when the shared sidecar already allows them                    |
 
 > **Warning:** On an OVN-capable Incus server, the shared `global` `ic-dns`
 > sidecar runs on the OVN `icompose0` network and reaches project networks via
@@ -161,40 +73,15 @@ services:
 > using `default`) or disable `ic-dns` (`disabled: true` / `--no-dns`) to use
 > the bridge's built-in `dnsmasq`.
 
----
+## Split horizon: who asks matters
 
-## Names An Instance Answers To
+Not every instance can reach every other one, so `ic-dns` answers with what the
+one asking can use:
 
-| Name                                   | When                                                              | Description                                |
-| -------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------ |
-| `<instance>.<zone>`                    | always                                                            | Individual instance name                   |
-| `<service>.<zone>`                     | `user.label.incus-compose.service`, else `user.label.dns.service` | Resolves to all replicas of that service   |
-| `<alias>.<zone>`, or any absolute name | `user.label.dns.aliases`, or compose `aliases`                    | CNAME pointing to `<instance>.<zone>`      |
-| `in-addr.arpa` / `ip6.arpa`            | every address inside its own network's prefixes                   | Reverse lookup returning the instance FQDN |
-
-`<zone>` defaults to `<project>.<suffix>`, where `--suffix` is `incus` unless
-changed.
-
-A service name resolves to every replica carrying it, enabling round-robin load
-distribution across scaled instances. A PTR record always resolves to the unique
-instance name rather than the service name.
-
----
-
-## Why Answers Differ Per Querier (Split-Horizon)
-
-An Incus fleet is not one flat network. A project has its own bridges or OVN
-networks, an instance sits on some of them, and two instances that share no
-network cannot reach each other. A single static answer for a name would either
-hand out an unreachable IP address or leak the existence of hosts across project
-boundaries.
-
-- **Queriers resolve what they share**: An instance is answered only with
-  addresses on networks it shares with the target host.
-- **Fail-closed security**: If a querier sits on no known network or attempts to
-  query a host it cannot reach, `ic-dns` returns `NXDOMAIN` rather than `NODATA`
-  or timing out. Response codes leak nothing about other existing
-  infrastructure.
+- **Only shared networks.** You get the addresses on networks you share with the
+  target.
+- **Nothing else leaks.** For a name you cannot reach, the answer is `NXDOMAIN`,
+  as if it did not exist.
 
 ```mermaid
 sequenceDiagram
@@ -213,20 +100,15 @@ sequenceDiagram
     DNS-->>ClientB: NXDOMAIN (fail-closed, no leak)
 ```
 
-### How The Querier Is Identified
+`ic-dns` knows who is asking from the
+[client subnet](https://datatracker.ietf.org/doc/html/rfc7871) in the query,
+which Incus's own dnsmasq adds when it forwards one, and otherwise from the
+source address.
 
-1. **[EDNS0 Client Subnet (RFC 7871)](https://datatracker.ietf.org/doc/html/rfc7871)**,
-   when the query carries one. Incus's internal dnsmasq forwards queries with
-   `add-subnet=32,128`.
-2. **The query's source address**, when no subnet is present (such as when an
-   instance's `resolv.conf` targets `ic-dns` directly).
+## Labels that configure DNS
 
----
-
-## Labels That Configure DNS
-
-DNS behavior can also be controlled at the Incus project and instance level
-using `user.label.dns.*` keys:
+The same settings exist as `user.label.dns.*` keys in Incus. Use them for
+projects and instances that `incus-compose` does not manage:
 
 | Key        | Set on   | Meaning                                                                                           |
 | ---------- | -------- | ------------------------------------------------------------------------------------------------- |
@@ -245,41 +127,26 @@ incus config set web user.label.dns.service=api --project shop
 incus config set web user.label.dns.aliases=alias1,me.example.com. --project shop
 ```
 
-### Naming Your Own NS Servers
+A name that ends in a dot is absolute, anything else belongs to the zone. With
+the labels above, `web` in `shop` also answers to `alias1.shop.example.org` and
+`me.example.com`.
+
+Name your own name servers for a zone the same way:
 
 ```bash
 incus project set shop user.label.dns.ns=ns1.example.org.,ns2.example.org.
 ```
 
-A trailing dot denotes an absolute domain name; without a trailing dot, names
-are relative to the zone.
+## Which projects are served
 
-### Aliases Add Extra Names
+The projects named with `--project` on the daemon. Without any, every project it
+can see that carries the marker `user.label.dns.scope=global`, which `up` sets
+for you.
 
-A name ending in a dot is absolute; anything else is relative to the instance's
-zone. For example, `web` in project `shop` with
-`user.label.dns.aliases=alias1,me.example.com.` answers to `alias1.shop.incus.`
-and `me.example.com.`, both as a CNAME onto `web.shop.incus.`.
+## Zone transfers (AXFR / IXFR)
 
----
-
-## Which Projects Are Served
-
-`ic-dns` discovers eligible projects in this order:
-
-1. `--project` names them explicitly on the CLI / environment.
-2. Otherwise, projects carrying `--project-marker` (default:
-   `user.label.dns.scope=global`) are opted in.
-3. If neither is specified, all projects visible to the certificate are served.
-
----
-
-## Zone Transfers (AXFR / IXFR)
-
-`ic-dns` supports authoritative zone transfers via standard DNS protocols
-(**AXFR** for full transfer, **IXFR** for incremental transfer). This allows
-external secondary nameservers (such as BIND9, PowerDNS, Knot DNS, or public
-secondary DNS providers) to replicate and serve the project zone.
+A secondary name server, such as BIND, PowerDNS or Knot DNS, can copy a zone and
+serve it to the rest of your network.
 
 ```mermaid
 sequenceDiagram
@@ -294,64 +161,34 @@ sequenceDiagram
     Note over Sec: Secondary loads complete zone with current serial
 ```
 
-### The Two-Gate Security Model
+Both gates have to be open, or the request is `REFUSED`:
 
-Zone transfers are strictly opt-in and protected by two independent gates:
+1. **The daemon** allows the address of the secondary with `--allow-transfer`.
+   By default it allows nobody.
+2. **The zone** is opted in with `user.label.dns.transfer=true` on its project.
 
-1. **Listener Gate (`--allow-transfer`)**: The daemon must be started with
-   `--allow-transfer` (or `INCUS_COMPOSE_DNS_ALLOW_TRANSFER`) specifying the
-   CIDR prefixes of allowed secondary nameservers (e.g.
-   `192.168.1.0/24,10.0.0.53/32`). An empty list allows nobody and refuses all
-   transfer requests.
-2. **Zone Gate (`user.label.dns.transfer`)**: The Incus project owning the zone
-   must be explicitly opted in:
-   ```bash
-   incus project set shop user.label.dns.transfer=true
-   ```
+In the compose file, `allow_transfer` opens both. With a sidecar that several
+projects share, the others only need `transfer: true`.
 
-Both gates must evaluate to true. If either gate is closed, transfer requests
-are refused (`REFUSED`).
+Good to know:
 
-When using `x-incus-compose.dns`, specifying `allow_transfer` automatically
-satisfies both gates: it starts the daemon with `--allow-transfer` and labels
-the Incus project with `user.label.dns.transfer=true`. When using a shared
-global DNS sidecar, individual projects can opt into transfers by specifying
-`transfer: true` in `x-incus-compose.dns`.
+- A transfer holds the **whole zone**, without the split horizon.
+- Transfers use TCP. Requests over UDP are refused.
+- Ask for the zone itself, such as `shop.example.org`, not for a name inside it.
+- An IXFR request with an older serial gets the full zone.
 
-### Transfer Characteristics
-
-- **TCP only**: Zone transfers require a stream of DNS messages. Transfer
-  requests arriving over UDP are rejected immediately.
-- **Full, unfiltered zone**: Standard client queries are split-horizon filtered
-  per network to enforce security isolation. In contrast, zone transfers
-  transmit the **complete, unfiltered zone view** so secondary nameservers
-  maintain accurate and consistent records under the zone serial.
-- **Incremental Transfers (IXFR)**: Requests are answered directly from the
-  current in-memory zone snapshot. If the requesting secondary's serial is older
-  than the current serial, the full zone is sent.
-- **Apex queries only**: Transfers must target the exact zone apex (e.g.,
-  `shop.example.org`). Requests for individual subdomains or invented shadowing
-  zones (such as absolute external aliases) are refused.
-
----
-
-## Detailed Management CLI Reference
-
-### dns status
+## Managing the sidecar
 
 ```bash
-incus-compose dns status [options]
+incus-compose dns status             # state and addresses
+incus-compose dns status --metrics   # with Prometheus metrics
+incus-compose dns logs --follow
+incus-compose dns up                 # create or recreate it
+incus-compose --trace dns up         # the same, logging every event
+incus-compose dns down
 ```
 
-| Option      | Description                                     | Default | Environment Variable               |
-| ----------- | ----------------------------------------------- | ------- | ---------------------------------- |
-| `--format`  | Output format: `text` or `json`                 | `text`  | `INCUS_COMPOSE_DNS_STATUS_FORMAT`  |
-| `--port`    | HTTP port to query on the sidecar               | `9153`  | `INCUS_COMPOSE_DNS_HTTP_PORT`      |
-| `--metrics` | Include Prometheus metrics in the status report | `false` | `INCUS_COMPOSE_DNS_STATUS_METRICS` |
-
-#### Output Formats
-
-Default text format:
+### dns status
 
 ```text
 Status: ready
@@ -359,52 +196,48 @@ IPv4: 10.90.190.53
 IPv6: fd42::53
 ```
 
-JSON format (`--format json`):
-
-```json
-{
-  "status": "ready",
-  "ipv4": "10.90.190.53",
-  "ipv6": "fd42::53"
-}
-```
+| Option      | Default | Variable                           | Description                     |
+| ----------- | ------- | ---------------------------------- | ------------------------------- |
+| `--format`  | `text`  | `INCUS_COMPOSE_DNS_STATUS_FORMAT`  | `text` or `json`                |
+| `--port`    | `9153`  | `INCUS_COMPOSE_DNS_HTTP_PORT`      | HTTP port to ask the sidecar on |
+| `--metrics` | `false` | `INCUS_COMPOSE_DNS_STATUS_METRICS` | Include the Prometheus metrics  |
 
 ### dns logs
 
-```bash
-incus-compose dns logs [--follow]
-```
-
-Streams or prints logs directly from the `ic-dns` sidecar instance.
+| Option           | Variable                        | Description    |
+| ---------------- | ------------------------------- | -------------- |
+| `--follow`, `-f` | `INCUS_COMPOSE_DNS_LOGS_FOLLOW` | Follow the log |
 
 ### dns up
 
-```bash
-incus-compose dns up [options]
-```
-
-Spins up or recreates the `ic-dns` sidecar instance, mounting necessary volumes
-and establishing certificates.
-
-| Option             | Description                                                    | Default | Environment Variable               |
-| ------------------ | -------------------------------------------------------------- | ------- | ---------------------------------- |
-| `--allow-transfer` | CIDR(s) that may ask for a zone transfer (empty allows nobody) |         | `INCUS_COMPOSE_DNS_ALLOW_TRANSFER` |
+| Option             | Variable                           | Description                                                        |
+| ------------------ | ---------------------------------- | ------------------------------------------------------------------ |
+| `--scope`          | `INCUS_COMPOSE_DNS_SCOPE`          | `global` or `project`. A scope the project already carries wins    |
+| `--network`        | `INCUS_COMPOSE_DNS_NETWORK`        | Network the sidecar is attached to                                 |
+| `--ipv4`, `--ipv6` | `INCUS_COMPOSE_DNS_IPV4`, `_IPV6`  | Static addresses of the sidecar                                    |
+| `--incus`          | `INCUS_COMPOSE_DNS_INCUS`          | URL the sidecar reaches Incus at                                   |
+| `--forward`        | `INCUS_COMPOSE_DNS_FORWARD`        | Where other names are looked up (repeatable)                       |
+| `--suffix`         | `INCUS_COMPOSE_DNS_SUFFIX`         | What the zones end in, `incus` by default                          |
+| `--ttl`            | `INCUS_COMPOSE_DNS_TTL`            | Seconds a client may keep an answer, 5 by default                  |
+| `--listen`         | `INCUS_COMPOSE_DNS_LISTEN`         | Address for DNS, UDP and TCP, `:53` by default                     |
+| `--http`           | `INCUS_COMPOSE_DNS_HTTP`           | Address for `/metrics`, `/health` and `/ready`, `:9153` by default |
+| `--no-metrics`     | `INCUS_COMPOSE_DNS_NO_METRICS`     | Turn off the Prometheus endpoint                                   |
+| `--project-marker` | `INCUS_COMPOSE_DNS_PROJECT_MARKER` | Project config `KEY=VALUE` that opts a project in                  |
+| `--allow-transfer` | `INCUS_COMPOSE_DNS_ALLOW_TRANSFER` | CIDRs that may ask for a zone transfer                             |
+| `--pull`           | `INCUS_COMPOSE_DNS_PULL`           | `always`, `missing`, `never` or `policy`                           |
+| `--timeout`        | `INCUS_COMPOSE_DNS_TIMEOUT`        | Time to create and start it, 10s by default                        |
 
 ### dns down
 
-```bash
-incus-compose dns down [--force]
-```
+| Option            | Variable                         | Description                                                     |
+| ----------------- | -------------------------------- | --------------------------------------------------------------- |
+| `--force`         | `INCUS_COMPOSE_DNS_DOWN_FORCE`   | Stop a shared sidecar without asking, even if others rely on it |
+| `--volumes`, `-v` | `INCUS_COMPOSE_DNS_DOWN_VOLUMES` | Remove its data volume too                                      |
+| `--timeout`       | `INCUS_COMPOSE_DNS_TIMEOUT`      | Time to stop it, 10s by default                                 |
 
-Stops and deletes the `ic-dns` sidecar instance. When multiple projects share a
-global `ic-dns`, `--force` confirms removal without an interactive prompt.
+## See Also
 
----
-
-## Further Reading
-
-- [Developer Guide: DNS Architecture & Daemon Internals](developer/dns.md): Deep
-  dive into the ievent pipeline, CoreDNS plugin implementation, standalone
-  daemon flags, and HTTP monitoring endpoints.
-- [CLI Reference](cli-reference/extensions/index.md#dns): Complete command-line
-  manual for `incus-compose dns`.
+- [Networks](compose-compatibility/networks.md) - networks, static addresses and
+  aliases
+- [DNS Architecture & Daemon Internals](developer/dns.md) - how it works inside,
+  and how to run the daemon yourself
