@@ -38,6 +38,8 @@ volumes:
 
 `incus-compose list` shows both names.
 
+_`name:` since v1.5.0_
+
 ## External Volumes
 
 With `external: true` a volume that exists in Incus is used. incus-compose never
@@ -69,6 +71,8 @@ Its files keep the owner they have.
 > **Warning:** `down --project` deletes the Incus project and everything in it,
 > external volumes included. [Back up](../cli-reference/extensions/backup.md)
 > what you want to keep.
+
+_Since v1.0.0_
 
 ## Image Volumes
 
@@ -110,7 +114,7 @@ x-incus-compose:
 > instance is
 > [recreated](../cli-reference/up-and-down.md#when-an-instance-is-recreated).
 
-_Since: v1.3.0_
+_Since v1.3.0_
 
 ## Prefetching
 
@@ -143,4 +147,4 @@ volumes:
 Files and directories are copied with their mode and owner. Symlinks, devices,
 sockets and pipes are skipped, with a warning.
 
-_Since: v1.3.0_
+_Since v1.3.0_

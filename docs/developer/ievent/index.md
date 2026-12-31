@@ -3,6 +3,8 @@
 What ic-dns and ic-healthd have in common: read the event stream of Incus, add
 what an event does not say, and act on it.
 
+_Since v1.4.0_
+
 ```
 ic-dns       source  ->  debounce  ->  enricher  ->  dns  ->  http
 ic-healthd   source  ->  enricher  ->  checker  ->  http

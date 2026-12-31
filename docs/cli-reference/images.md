@@ -17,6 +17,8 @@ incus-compose build [SERVICE...]
 
 See [Builds](../builds.md) for the supported `build:` options.
 
+_Since v1.0.0_
+
 ## pull
 
 Pull the images of the services.
@@ -38,6 +40,8 @@ it, the server has everything for an [offline start](../air-gapped.md).
 Running instances are left alone. The next `up`
 [recreates](up-and-down.md#when-an-instance-is-recreated) those whose image
 changed.
+
+_Since v1.0.0_
 
 ## Environment variables
 

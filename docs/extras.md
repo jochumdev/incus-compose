@@ -44,6 +44,8 @@ incus-compose -f compose.yaml -f compose.dev.yaml up -d
 So `compose.incus.yaml` wins over `compose.dev.yaml`. To change for dev what it
 sets, use `compose.dev.incus.yaml`.
 
+_Since v1.0.0_
+
 ## Per-remote pre and post files
 
 Settings that belong to a server, not to a project, go into your user
@@ -68,10 +70,14 @@ The directory is `~/.config/incus-compose/` on Linux,
 `~/Library/Application Support/incus-compose/` on macOS,
 `%LOCALAPPDATA%\incus-compose\` on Windows, or `$INCUS_COMPOSE_CONFIG_DIR`.
 
+_Since v1.4.0_
+
 ## x-incus
 
 `x-incus` keys go to Incus as they are, so an option Incus adds works the day it
 is released.
+
+_Since v1.0.0_
 
 ### Projects
 
@@ -179,6 +185,10 @@ See
 [Builds - Custom Builders and nix2container](builds.md#custom-builders-and-nix2container)
 for the external builder contract and full details.
 
+_Since v1.4.0_
+
+_Changed in v1.5.3_: `nix2container` uses all `args`, not only the first.
+
 ### Devices
 
 Attach raw Incus devices to a service's instances with the
@@ -220,7 +230,7 @@ different subsystem - the DVB character devices a `dvb-usb` driver creates are
 one such case. That case is accepted with no error, and the device simply never
 appears in the instance.
 
-_Since 1.0.0-beta.22_
+_Since v1.0.0_
 
 ### Volume pool
 
@@ -263,6 +273,8 @@ own name. Use `incus storage volume list` to find the actual name before moving:
 incus-compose incus storage volume list default
 ```
 
+_Since v1.0.0_
+
 ### Volume seeding
 
 A bind mount is normally passed through: Incus attaches a disk device and
@@ -303,7 +315,10 @@ back out, so it does not replace a named volume for data you mean to keep.
 
 Seeding is off by default: bind mounts are plain pass-through unless you ask.
 
-_Since: v1.0.0_
+_Since v1.0.0_
+
+_Changed in v1.5.3_: directories are copied on `start` and `restart` too, not
+only on `up`.
 
 ### Remote bind mounts
 
@@ -327,7 +342,7 @@ services:
           remote: true
 ```
 
-_Since: v1.3.5_
+_Since v1.3.5_
 
 ### Cluster local storage override
 
@@ -349,6 +364,8 @@ services:
     deploy:
       mode: global
 ```
+
+_Since v1.4.0_
 
 ### Affinity and anti-affinity
 
@@ -413,6 +430,8 @@ one member; its rules are ignored with a warning. On a standalone server they
 have no effect. A [`run`](cli-reference/exec-run-and-cp.md) one-off ignores the
 rules of its service.
 
+_Since v1.5.0_
+
 ### Incus profiles
 
 `x-incus-compose.profiles` sets the
@@ -433,6 +452,8 @@ services:
 These have nothing to do with Compose `profiles:`, which select the services to
 start.
 
+_Since v1.3.0_
+
 ### Backup
 
 `incus-compose backup` works without any configuration. These settings are
@@ -450,6 +471,8 @@ x-incus-compose:
 | `meta_volume` | `ic-backup-manifest` | Volume that holds the manifests and the locks                      |
 
 See [backup](cli-reference/extensions/backup.md) for the commands.
+
+_Since v1.3.0_
 
 ### Healthd
 
@@ -476,6 +499,9 @@ x-incus-compose:
 `--healthd-scope`, `--healthd-incus` and `--healthd-network` on `up` win over
 the file. The first project that starts the shared daemon decides `incus`,
 `workers`, `restart-workers` and `x-incus` for all.
+
+_Since v1.0.0_. `external` since v1.1.0, `scope`, `workers`, `restart-workers`
+and `x-incus` since v1.2.0.
 
 ### Network
 
@@ -507,6 +533,8 @@ networks:
     x-incus-compose:
       uplink: my-uplink
 ```
+
+_Since v1.4.0_
 
 ### Network ACLs
 
@@ -613,9 +641,9 @@ networks:
 Quote `"@ic-dns"`: `@` is a reserved indicator at the start of a plain YAML
 scalar.
 
-_Since: v1.4.0_
+_Since v1.4.0_
 
-_Changed in v1.4.3_: the `@ic-dns` target.
+_Changed in v1.5.0_: the `@ic-dns` target.
 
 ### DNS
 
@@ -630,3 +658,5 @@ x-incus-compose:
 ```
 
 See [DNS - Configuration](dns.md#configuration) for all keys.
+
+_Since v1.4.0_

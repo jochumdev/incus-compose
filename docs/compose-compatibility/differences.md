@@ -22,6 +22,8 @@ incus remote add --protocol oci docker.io https://docker-mirror.example.com
 
 See [Air-Gapped and Proxied Setups](../air-gapped.md) for more on mirrors.
 
+_Since v1.1.0_. Before, every registry had to be a remote.
+
 ### Registry logins
 
 Logins come from the credentials helper of the Incus remote. It is the same kind
@@ -39,7 +41,7 @@ The login can also be part of the address,
 `~/.config/incus/config.yml`. Either way Incus receives it as part of the image
 URL, and writes that to its log at debug level.
 
-_Since: v1.3.0_
+_Since v1.3.0_
 
 ### Platforms
 
@@ -48,6 +50,8 @@ it, the image is pulled for that platform. On a cluster this also decides which
 members can run the service.
 
 Two services cannot use the same image name with different platforms.
+
+_Since v1.3.0_
 
 ## Port Publishing
 
@@ -86,7 +90,9 @@ A NAT port listens on IPv4 and IPv6, or only on `host_ip` when you set one:
 of the service cannot do IPv6 NAT: OVN, macvlan and physical networks, routed
 ones without a static IPv6 address, and bridges with `ipv6.address: none`.
 
-_Since: v1.1.0_
+_Since v1.1.0_
+
+_Changed in v1.5.3_: a NAT port listens on IPv6 too, not only on IPv4.
 
 ### Ephemeral host ports
 
@@ -100,6 +106,8 @@ one, but not always.
 If another program on the host already uses the port, the instance moves to a
 free one when it starts, with a warning. With `nat: true` this is not noticed,
 and the port goes to the instance.
+
+_Since v1.5.0_
 
 ## Network Naming
 
@@ -130,6 +138,8 @@ services:
 
 The files then keep the owner they have on the host, which usually shows as
 `nobody` (65534) in the container.
+
+_Since v1.0.0_
 
 ## External Volumes
 
@@ -167,6 +177,8 @@ incus-compose also writes the names into the network's own DNS server
 
 More names for a service come from [`aliases`](networks.md#network-aliases).
 
+_Since v1.0.0_. ic-dns since v1.4.0.
+
 ## Environment Variables
 
 `${VAR}` in a compose file is taken from the `.env` file, not from your shell.
@@ -193,4 +205,4 @@ a script would look for:
 Two more details differ in the JSON: empty fields such as `command` are left out
 instead of `null`, and keys are sorted by name.
 
-_Since: v1.2.0_
+_Since v1.2.0_

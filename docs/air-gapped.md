@@ -69,6 +69,8 @@ export INCUS_COMPOSE_UP_PULL=never
 export INCUS_COMPOSE_RUN_PULL=never
 ```
 
+_Since v1.2.0_
+
 ## Mirrors: the middle ground
 
 Most "air-gapped" networks are really proxied: no route to Docker Hub, but a

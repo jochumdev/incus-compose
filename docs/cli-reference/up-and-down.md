@@ -18,7 +18,7 @@ which stops them.
 | `--recreate`           | Recreate all instances, changed or not. Without service names also the networks and the project's own sidecars |
 | `--no-deps`            | Leave [linked services](index.md#linked-services) alone, and do not wait for them                              |
 | `--scale`              | Number of instances, `web=3` (repeatable)                                                                      |
-| `--remove-orphans`     | Remove instances of services that are no longer in the compose file                                            |
+| `--remove-orphans`     | Remove instances of services that are no longer in the compose file. _Since v1.5.0_                            |
 | `--timeout`            | Timeout for stopping and starting a service (default: 2m)                                                      |
 | `--dependency-timeout` | How long to wait for `service_healthy` (default: 5m, `0` waits forever)                                        |
 
@@ -33,18 +33,20 @@ which stops them.
 
 **Sidecars, network and storage**
 
-| Option                  | Description                                                                                                    |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `--no-healthd`          | Do without [ic-healthd](../healthd.md): no health checks, no restarts                                          |
-| `--external-healthd`    | Use a [healthd of your own](../healthd.md#using-your-own-healthd)                                              |
-| `--healthd-scope`       | `global` (default) or `project`, see [Scope](../healthd.md#scope-one-daemon-or-one-per-project)                |
-| `--healthd-incus`       | URL ic-healthd reaches Incus at                                                                                |
-| `--healthd-network`     | Network ic-healthd is attached to                                                                              |
-| `--healthd-binary`      | Run a local ic-healthd binary in the sidecar, for development                                                  |
-| `--no-dns`              | Do without [ic-dns](../dns.md)                                                                                 |
-| `--network-driver`      | `auto` (default), `ovn` or `bridge`                                                                            |
-| `--network-uplink`      | Uplink for OVN networks, for example `incusbr0`                                                                |
-| `--allow-local-storage` | Allow more than one replica on a cluster [without shared storage](../extras.md#cluster-local-storage-override) |
+| Option                  | Description                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--no-healthd`          | Do without [ic-healthd](../healthd.md): no health checks, no restarts                                                          |
+| `--external-healthd`    | Use a [healthd of your own](../healthd.md#using-your-own-healthd)                                                              |
+| `--healthd-scope`       | `global` (default) or `project`, see [Scope](../healthd.md#scope-one-daemon-or-one-per-project). _Since v1.2.0_                |
+| `--healthd-incus`       | URL ic-healthd reaches Incus at                                                                                                |
+| `--healthd-network`     | Network ic-healthd is attached to                                                                                              |
+| `--healthd-binary`      | Run a local ic-healthd binary in the sidecar, for development                                                                  |
+| `--no-dns`              | Do without [ic-dns](../dns.md). _Since v1.4.0_                                                                                 |
+| `--network-driver`      | `auto` (default), `ovn` or `bridge`. _Since v1.4.0_                                                                            |
+| `--network-uplink`      | Uplink for OVN networks, for example `incusbr0`. _Since v1.4.0_                                                                |
+| `--allow-local-storage` | Allow more than one replica on a cluster [without shared storage](../extras.md#cluster-local-storage-override). _Since v1.4.0_ |
+
+_Since v1.0.0_
 
 ### When an instance is recreated
 
@@ -72,8 +74,11 @@ The hash covers the service after interpolation, with its `x-incus` and
 `incus-compose config --hash '*'` prints the hash of every service. The one an
 instance was created from is in its `user.label.incus-compose.config-hash`.
 
-_Since: v1.3.0_. Instances from older versions have no hash and count as
+_Since v1.4.0_. Instances from older versions have no hash and count as
 unchanged.
+
+_Changed in v1.4.2_: an image that was replaced counts after a `pull` too, not
+only with `--pull always`.
 
 _Changed in v1.5.2_: the contents of configs and secrets count, their paths do
 not.
@@ -111,6 +116,8 @@ another image. You can also remove both keys with `incus config unset` and run
 
 incus-compose never sets these keys itself.
 
+_Since v1.5.0_
+
 ## down
 
 Stop and remove the instances and networks. Volumes and images stay.
@@ -125,14 +132,14 @@ incus-compose down [SERVICE...]
 | `--images`           | Delete the project's images too, including old ones an instance still ran. The shared image cache stays |
 | `--rmi`              | `local` or `all`, both the same as `--images`                                                           |
 | `--project`          | Delete the whole Incus project, volumes included                                                        |
-| `--remove-orphans`   | Remove instances of services that are no longer in the compose file                                     |
+| `--remove-orphans`   | Remove instances of services that are no longer in the compose file. _Since v1.5.0_                     |
 | `--timeout`          | Timeout for stopping (default: 2m)                                                                      |
 | `--no-deps`          | Leave [linked services](index.md#linked-services) alone                                                 |
 | `--no-networks`      | Leave the networks alone                                                                                |
-| `--no-healthd`       | Leave the project's own ic-healthd alone                                                                |
+| `--no-healthd`       | Leave the project's own ic-healthd alone. _Since v1.1.0_                                                |
 | `--external-healthd` | The project uses a [healthd of your own](../healthd.md#using-your-own-healthd)                          |
-| `--no-dns`           | Leave the project's own ic-dns alone                                                                    |
-| `--scale`            | Number of instances, if it differs from the compose file                                                |
+| `--no-dns`           | Leave the project's own ic-dns alone. _Since v1.4.0_                                                    |
+| `--scale`            | Number of instances, if it differs from the compose file. _Since v1.1.0_                                |
 
 `down` never touches the shared sidecars.
 
@@ -141,6 +148,8 @@ Volumes that
 through the instance. After a plain `down` there is no instance left, so a later
 `down --volumes` misses them. They are used again on the next `up`, and
 `down --project` deletes them.
+
+_Since v1.0.0_. `-v` since v1.5.2.
 
 ## Environment variables
 

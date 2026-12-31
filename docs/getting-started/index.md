@@ -287,6 +287,8 @@ unless there is only one. To offer just one, the admin adds:
 -c restricted.containers.lowlevel=allow # incus-compose sets raw.lxc
 ```
 
+_Since v1.4.2_
+
 ## Next Steps
 
 - [Compose Compatibility](../compose-compatibility/index.md) - what is

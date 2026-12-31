@@ -9,6 +9,8 @@ It is on by default. `up` starts it, gives the project its own zone,
 `<project>.incus`, and points every instance at it. Turn it off with
 `up --no-dns` or `x-incus-compose.dns.disabled: true`.
 
+_Since v1.4.0_
+
 ```mermaid
 flowchart LR
     API["Incus API<br/>and events"] -->|"keeps the zones current"| DNS["ic-dns"]
@@ -48,20 +50,20 @@ services:
           - api.shop.example.org
 ```
 
-| Key              | Default               | Description                                                                                            |
-| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------ |
-| `disabled`       | `false`               | No sidecar and no DNS settings for this project, like `--no-dns`                                       |
-| `scope`          | `global`              | `global` shares one sidecar in the Incus project `incus-compose`; `project` gives this project its own |
-| `zone`           | `<project>.incus`     | The zone of this project                                                                               |
-| `forwarders`     | `/etc/resolv.conf`    | Where other names are looked up: `ip`, `ip:port` or the path of a `resolv.conf`                        |
-| `network`        | the project's network | Network the sidecar is attached to                                                                     |
-| `ipv4_address`   | automatic             | Static IPv4 address of the sidecar                                                                     |
-| `ipv6_address`   | automatic             | Static IPv6 address of the sidecar                                                                     |
-| `incus`          | detected              | URL the sidecar reaches Incus at. On a cluster, use a host name that resolves to all members           |
-| `x-incus`        | -                     | Raw Incus instance config for the sidecar, such as `limits.memory`                                     |
-| `no_metrics`     | `false`               | Turn off the Prometheus endpoint                                                                       |
-| `allow_transfer` | none                  | CIDRs that may ask for a [zone transfer](#zone-transfers-axfr-ixfr). Also opts this project's zone in  |
-| `transfer`       | `false`               | Opt this project's zone in to transfers when the shared sidecar already allows them                    |
+| Key              | Default               | Description                                                                                                  |
+| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `disabled`       | `false`               | No sidecar and no DNS settings for this project, like `--no-dns`                                             |
+| `scope`          | `global`              | `global` shares one sidecar in the Incus project `incus-compose`; `project` gives this project its own       |
+| `zone`           | `<project>.incus`     | The zone of this project                                                                                     |
+| `forwarders`     | `/etc/resolv.conf`    | Where other names are looked up: `ip`, `ip:port` or the path of a `resolv.conf`                              |
+| `network`        | the project's network | Network the sidecar is attached to                                                                           |
+| `ipv4_address`   | automatic             | Static IPv4 address of the sidecar                                                                           |
+| `ipv6_address`   | automatic             | Static IPv6 address of the sidecar                                                                           |
+| `incus`          | detected              | URL the sidecar reaches Incus at. On a cluster, use a host name that resolves to all members. _Since v1.5.3_ |
+| `x-incus`        | -                     | Raw Incus instance config for the sidecar, such as `limits.memory`. _Since v1.5.3_                           |
+| `no_metrics`     | `false`               | Turn off the Prometheus endpoint                                                                             |
+| `allow_transfer` | none                  | CIDRs that may ask for a [zone transfer](#zone-transfers-axfr-ixfr). Also opts this project's zone in        |
+| `transfer`       | `false`               | Opt this project's zone in to transfers when the shared sidecar already allows them                          |
 
 > **Warning:** On an OVN-capable Incus server, the shared `global` `ic-dns`
 > sidecar runs on the OVN `icompose0` network and reaches project networks via

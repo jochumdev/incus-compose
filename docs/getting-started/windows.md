@@ -19,7 +19,7 @@ flowchart LR
     BIN -.->|"not available from here: builds,<br/>and bind mounts unless seeded"| INST
 ```
 
-_Since: v1.0.0_. macOS works the same way, but is not tested as much.
+_Since v1.0.0_. macOS works the same way, but is not tested as much.
 
 ## Prerequisites
 

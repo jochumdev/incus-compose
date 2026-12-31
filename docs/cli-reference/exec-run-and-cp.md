@@ -31,6 +31,8 @@ incus-compose exec web ls -ln /data    # flags of the command need no escaping
 The instance's user is the one of the image, or
 [`user:`](../compose-compatibility/services.md#user) of the service.
 
+_Since v1.0.0_
+
 ## run
 
 Run a one-off command in a new instance of a service.
@@ -74,6 +76,8 @@ A one-off is not one of the service's instances:
   [affinity rules](../extras.md#affinity-and-anti-affinity). It runs on the
   member you are connected to, or where the volumes of the stack are.
 
+_Since v1.3.0_
+
 ### How the exit code is obtained
 
 Incus reports the exit status of an `exec`, but not of an instance that stopped.
@@ -91,7 +95,7 @@ Two consequences:
 - Your command is not PID 1.
 - On a cluster, all members need the same CPU architecture.
 
-_Since: v1.3.0_
+_`INCUS_COMPOSE_SLEEP_IMAGE` since v1.4.0_
 
 ## cp
 
@@ -121,7 +125,7 @@ Directories are copied with everything in them.
 A copied file belongs to the user of the instance, so a service that does not
 run as root can read it. `--archive` keeps the owner it had.
 
-_Since: v1.3.0_
+_Since v1.3.1_
 
 ## Environment variables
 

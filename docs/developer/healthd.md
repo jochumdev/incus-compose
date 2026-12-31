@@ -212,6 +212,11 @@ with `up --external-healthd`, see
 | `--debug`              | `INCUS_COMPOSE_HEALTHD_DEBUG`              | `false`                         | Debug logging                                                                    |
 | `--trace`              | `INCUS_COMPOSE_HEALTHD_TRACE`              | `false`                         | A log line per event, implies `--debug`                                          |
 
+_Since v1.0.0_. `--project-marker`, `--workers`, `--restart-workers` and
+`--trace` since v1.2.0, `--server-fingerprint` since v1.3.5, `--client-cert`,
+`--client-key`, `--use-remote`, `--remote`, `--http-address` and `--metrics`
+since v1.4.0, `--http-token` since v1.5.2.
+
 ### Connecting To Incus
 
 The first of these that is there is used:

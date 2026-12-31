@@ -17,6 +17,15 @@ See [Networks](networks.md), [Volumes](volumes.md) and
 [Secrets and configs](secrets-and-configs.md) for those, and
 [Extras](../extras.md) for the options of Incus.
 
+_Since v1.0.0_, except:
+
+- v1.1.0: `configs`, `dns`, `dns_search`, `domainname`
+- v1.2.0: `entrypoint`, `sysctls`, `cpus`, `mem_limit`
+- v1.3.4: `working_dir`
+- v1.4.0: `pre_start`, `post_start`
+- v1.4.2: `mac_address`
+- v1.5.0: `group_add`
+
 ## Labels
 
 Labels are stored on the instance, with `user.label.` in front:
@@ -61,6 +70,8 @@ a group, a name gets its own group, and a number gets group 0.
 For the lookup an instance is created from the image for a moment. With numbers
 this is not needed.
 
+_Since v1.0.0_
+
 _Changed in v1.3.0_: names work too.
 
 ## Entrypoint and Command
@@ -81,6 +92,8 @@ For the second row incus-compose has to know the image's entrypoint. Incus does
 not tell, so it asks the registry when the image is pulled. If your machine
 cannot reach the registry, you get a warning, and `command` runs without the
 entrypoint. Set `entrypoint` as well to be independent of that.
+
+_Since v1.0.0_. `entrypoint` since v1.2.0.
 
 _Changed in v1.3.0_: `command` replaces the image's command. Before, it was
 appended.
@@ -106,7 +119,7 @@ services:
 > A service with its own `dns` servers does not ask [ic-dns](../dns.md), so the
 > names of other services resolve only if those servers know them.
 
-_Since: v1.1.0_
+_Since v1.1.0_
 
 ## Sysctls
 
@@ -121,7 +134,7 @@ services:
 They are set as `linux.sysctl.*` on the instance and apply on every start. The
 instance does not start if the kernel refuses one in a container.
 
-_Since: v1.2.0_
+_Since v1.2.0_
 
 ## Environment
 
@@ -141,6 +154,8 @@ Where the values come from is in
 `healthcheck` is run by the sidecar [ic-healthd](../healthd.md). Without one,
 the `HEALTHCHECK` of the image is used, and `disable: true` turns both off.
 `incus-compose list` shows the result.
+
+_Since v1.0.0_. The `HEALTHCHECK` of the image and `disable: true` since v1.3.2.
 
 ## Deploy and Resource Limits
 
@@ -178,6 +193,8 @@ services:
   constraints and the [affinity rules](../extras.md#affinity-and-anti-affinity).
   On a single server that is one.
 
+_Since v1.4.0_. `replicas` since v1.0.0.
+
 ### Cluster Placement (`deploy.placement`)
 
 `constraints` choose the cluster members, with `==` and `!=`:
@@ -205,6 +222,11 @@ To place a service near to or away from another one, use
 > [`--allow-local-storage`](../extras.md#cluster-local-storage-override) allows
 > them, each with a volume of its own.
 
+_Since v1.4.0_. `node.architecture` and `node.description` since v1.5.0.
+
+_Changed in v1.5.0_: `node.labels.<key>` reads `user.label.<key>` of the member.
+Before, it was `user.<key>`.
+
 ### Resource Limits (`deploy.resources.limits`)
 
 | Compose        | Incus                                                     |
@@ -215,6 +237,8 @@ To place a service near to or away from another one, use
 `cpus` and `mem_limit` on the service do the same. For every other limit, or to
 pin CPUs with `limits.cpu`, use [`x-incus`](../extras.md#instances). It wins
 over both.
+
+_Since v1.0.0_. `cpus` and `mem_limit` since v1.2.0.
 
 ### Rolling Updates (`deploy.update_config`)
 
@@ -230,6 +254,8 @@ several instances of a service, `update_config` does it in batches:
 
 `order` is always `stop-first`.
 
+_Since v1.4.0_
+
 ## Restart Policies
 
 `restart` wins over `deploy.restart_policy.condition`.
@@ -243,6 +269,8 @@ several instances of a service, `update_config` does it in batches:
 
 The restarts are done by [ic-healthd](../healthd.md#restart-without-a-test),
 also for a service without a health check.
+
+_Since v1.0.0_. `deploy.restart_policy` since v1.4.0.
 
 ## Lifecycle Hooks (pre_start and post_start)
 
@@ -291,7 +319,7 @@ The hooks run one after the other.
 - [Seeded](../extras.md#volume-seeding) files are copied before the hooks run,
   so a hook can use or move them.
 
-_Since: v1.4.0_
+_Since v1.4.0_
 
 ### post_start
 
@@ -314,4 +342,4 @@ services:
 | `working_dir` | Working directory                                                                           |
 | `environment` | Variables                                                                                   |
 
-_Since: v1.4.0_
+_Since v1.4.0_

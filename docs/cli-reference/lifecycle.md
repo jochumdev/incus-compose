@@ -14,11 +14,13 @@ Start stopped services.
 incus-compose start [SERVICE...]
 ```
 
-| Option        | Description                               |
-| ------------- | ----------------------------------------- |
-| `--timeout`   | Timeout for starting (default: 2m)        |
-| `--with-deps` | Start linked services too                 |
-| `--scale`     | Number of instances, `web=3` (repeatable) |
+| Option        | Description                                               |
+| ------------- | --------------------------------------------------------- |
+| `--timeout`   | Timeout for starting (default: 2m)                        |
+| `--with-deps` | Start linked services too                                 |
+| `--scale`     | Number of instances, `web=3` (repeatable). _Since v1.5.0_ |
+
+_Since v1.0.0_
 
 ## stop
 
@@ -29,11 +31,13 @@ is killed.
 incus-compose stop [SERVICE...]
 ```
 
-| Option        | Description                                   |
-| ------------- | --------------------------------------------- |
-| `--timeout`   | Time to shut down (default: 10s, at least 1s) |
-| `--with-deps` | Stop linked services too                      |
-| `--scale`     | Number of instances, `web=3` (repeatable)     |
+| Option        | Description                                               |
+| ------------- | --------------------------------------------------------- |
+| `--timeout`   | Time to shut down (default: 10s, at least 1s)             |
+| `--with-deps` | Stop linked services too                                  |
+| `--scale`     | Number of instances, `web=3` (repeatable). _Since v1.5.0_ |
+
+_Since v1.0.0_
 
 _Changed in v1.3.0_: `stop` shuts down gracefully. For the old behavior use
 [`kill`](#kill).
@@ -50,9 +54,9 @@ incus-compose kill [SERVICE...]
 | ---------------- | ----------------------------------------------------------------------------------------------- |
 | `-s`, `--signal` | `SIGKILL`, `KILL` or `9`, the default. Incus cannot deliver other signals, so they are an error |
 | `--with-deps`    | Kill linked services too                                                                        |
-| `--scale`        | Number of instances, `web=3` (repeatable)                                                       |
+| `--scale`        | Number of instances, `web=3` (repeatable). _Since v1.5.0_                                       |
 
-_Since: v1.3.0_
+_Since v1.3.0_
 
 ## restart
 
@@ -62,11 +66,13 @@ Restart services.
 incus-compose restart [SERVICE...]
 ```
 
-| Option        | Description                                     |
-| ------------- | ----------------------------------------------- |
-| `--timeout`   | Timeout for stopping and starting (default: 2m) |
-| `--with-deps` | Restart linked services too                     |
-| `--scale`     | Number of instances, `web=3` (repeatable)       |
+| Option        | Description                                               |
+| ------------- | --------------------------------------------------------- |
+| `--timeout`   | Timeout for stopping and starting (default: 2m)           |
+| `--with-deps` | Restart linked services too                               |
+| `--scale`     | Number of instances, `web=3` (repeatable). _Since v1.5.0_ |
+
+_Since v1.0.0_
 
 ## pause / unpause
 
@@ -87,7 +93,7 @@ depend on, and continue after them.
 
 [ic-healthd leaves a paused service alone](../healthd.md#pausing-a-watched-service).
 
-_Since: v1.3.0_
+_Since v1.3.0_
 
 ## Environment variables
 
