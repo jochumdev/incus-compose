@@ -59,7 +59,7 @@ Licensing is in [CONTRIBUTING.md](CONTRIBUTING.md). What is specific to you:
 
 ## Architectural decisions
 
-Seven rules. A1 is why the rest exist; most of them push in one direction: fewer
+Eight rules. A1 is why the rest exist; most of them push in one direction: fewer
 hops and plainer types.
 
 ### A1. Code is written once and read many times
@@ -121,6 +121,32 @@ is one struct is not the point - the caller fills it for this callee, where
 Forwarding the wide one is an invitation: the next change reaches for a flag off
 the object the function was already handed, and a helper that execs a binary now
 depends on the CLI framework.
+
+### A8. Prefer free functions over methods
+
+Write a function that takes values and returns values before reaching for a type
+with methods. A struct assembled through setters and `Start`/`Stop` is several
+calls into one object, each a moment where it is half set up, and it leaves open
+who closes the channel and whether it may start twice:
+
+```go
+// Avoid
+func (s *Sweeper) SetConnection(c *iclient.Connection)
+func (s *Sweeper) SetOutput(ch chan<- sweepMsg)
+func (s *Sweeper) Start(interval time.Duration) error
+func (s *Sweeper) Stop()
+
+// Prefer
+func sweep(ctx context.Context, conn *iclient.Connection, interval time.Duration) <-chan sweepMsg
+```
+
+You call it and you cancel its context; starting again is another call. With no
+mutable state shared, a goroutine can run it without coordinating with anyone.
+`ievent/enricher/sweeper.go` is the model.
+
+Structs carry data: arguments, results, and state. State that outlives a call
+travels as a plain state struct, owned by one caller and passed to the functions
+that work on it. Methods earn their place when an interface asks for them.
 
 ## Testing
 
