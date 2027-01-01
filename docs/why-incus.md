@@ -217,7 +217,11 @@ service names on a bridge the user may not edit.
 - **Your stack needs the Docker socket**, as with Traefik's Docker provider or
   caddy-docker-proxy. Those tools
   [do not discover Incus instances](compose-compatibility/services.md#labels),
-  so `docker compose` is the right home for them.
+  so `docker compose` is the right home for them. But we have
+  [incus-templated](https://incus-compose.org/templated/): it turns instance
+  labels into a Caddyfile, or any other config file you have a template for, and
+  keeps it current as instances come and go. Its labels are its own, so yours
+  need rewriting.
 - **Your compose file needs `network_mode: host` or `service:`, or external
   secrets.** They are not supported, see
   [Networks](compose-compatibility/networks.md) and

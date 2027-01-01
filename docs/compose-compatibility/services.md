@@ -44,9 +44,10 @@ incus-compose incus config get app-1 user.label.caddy
 
 `incus-compose.project` and `incus-compose.service` are always added.
 
-> Tools that read labels from the Docker socket, such as Traefik,
-> caddy-docker-proxy or dnsweaver, do not see them. A tool has to ask the Incus
-> API.
+> Tools that read labels from the Docker socket, such as Traefik or
+> caddy-docker-proxy, do not see them. A tool has to ask the Incus API, as
+> dnsweaver and [incus-templated](https://incus-compose.org/templated/) do. The
+> latter writes a Caddyfile or any other config file from labels.
 
 _Changed in v1.0.0-rc.2_: labels moved from `user.<key>` to `user.label.<key>`.
 
