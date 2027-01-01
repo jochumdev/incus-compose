@@ -41,112 +41,16 @@ Licensing is in [CONTRIBUTING.md](CONTRIBUTING.md). What is specific to you:
 - Do not use `go vet`, `gci` or any of those diagnostics tools, use `just fix`.
 - You don't need to capture tests on your own use `just test-log` to get the
   last log.
-- We don't use the define and test one line `if` syntax, instead splitting
-  definition and testing across two lines:
-
-  ```go
-  // Avoid
-  if err := op(); err != nil {
-      return err
-  }
-
-  // Prefer
-  err := op()
-  if err != nil {
-      return err
-  }
-  ```
 
 ## Architectural decisions
 
-Eight rules. A1 is why the rest exist; most of them push in one direction: fewer
-hops and plainer types.
+Read [Code design](CONTRIBUTING.md#code-design) in CONTRIBUTING.md, rules A1 to
+A8, before writing or reviewing code. What is specific to you:
 
-### A1. Code is written once and read many times
-
-Keep it simple, and follow the lead of whoever is directing the work - they sign
-it, so their judgement decides. A helper is a hop: a frame the reader has to
-hold on the way to the thing they came for. Inline helpers that only shorten one
-caller or have one call site, unless the caller would stop being readable. The
-same judgement applies to large functions: stop extracting when the code becomes
-harder to follow.
-
-### A2. Constraints outside, freedom inside
-
-Preconditions belong at the boundary, and the body is then free to be direct.
-Hops are the cost, not lines: a long function is fine, but a function defending
-itself against its own callers is not. Checking again in the body re-decides
-what the boundary already decided, and two places defining what is valid will
-drift. It nests: an outer boundary constrains an inner one, and each body is
-free inside what it was handed.
-
-### A3. One struct, one domain
-
-A type holding two unrelated concerns is a design error rather than an untidy
-one; "too many fields" is how it shows up. Each field should have a clear domain
-and ownership.
-
-### A4. Sharing data is expensive
-
-One owner per piece of data, and when it has to cross, the least of it that will
-do. Every field that crosses is a field whose ownership and failure mode
-somebody has to settle, and keep settled. A mutex, or a doc comment naming an
-owner the code contradicts, is not an ownership boundary. Hand over a value that
-says what changed - across goroutines, where this is sharpest, and between two
-structs that both hold a copy.
-
-### A5. A function does one job, including construction
-
-Build clients at the caller or wiring boundary, where ownership and closing are
-clear. Do not make a function return a client when its job is something else,
-and avoid fields or lazy getters whose only purpose is deferred construction.
-
-### A6. Abstractions are the author's call
-
-An interface, a plugin seam, a layer - each is a bet on what will vary, and what
-settles it is where the project is going, which is not in the tree. Adding one
-is a decision for whoever is directing the work. Taking one away is welcome
-where it is genuinely unearned, but "I cannot see what this is for" is not the
-same finding as "this is for nothing", and the difference is one question.
-
-### A7. A parameter carries no more than the body uses
-
-Take the values the function reads, not the object they came from. `runIncus`
-needs two writers, so it takes `stdout, stderr io.Writer` rather than the
-`*cli.Command` they hang off - one parameter more, not fewer. Where the list is
-long, name it: `downArgs` holds the flags `down` reads and nothing else. That it
-is one struct is not the point - the caller fills it for this callee, where
-`*cli.Command` carries the framework's whole world.
-
-Forwarding the wide one is an invitation: the next change reaches for a flag off
-the object the function was already handed, and a helper that execs a binary now
-depends on the CLI framework.
-
-### A8. Prefer free functions over methods
-
-Write a function that takes values and returns values before reaching for a type
-with methods. A struct assembled through setters and `Start`/`Stop` is several
-calls into one object, each a moment where it is half set up, and it leaves open
-who closes the channel and whether it may start twice:
-
-```go
-// Avoid
-func (s *Sweeper) SetConnection(c *iclient.Connection)
-func (s *Sweeper) SetOutput(ch chan<- sweepMsg)
-func (s *Sweeper) Start(interval time.Duration) error
-func (s *Sweeper) Stop()
-
-// Prefer
-func sweep(ctx context.Context, conn *iclient.Connection, interval time.Duration) <-chan sweepMsg
-```
-
-You call it and you cancel its context; starting again is another call. With no
-mutable state shared, a goroutine can run it without coordinating with anyone.
-`ievent/enricher/sweeper.go` is the model.
-
-Structs carry data: arguments, results, and state. State that outlives a call
-travels as a plain state struct, owned by one caller and passed to the functions
-that work on it. Methods earn their place when an interface asks for them.
+- Follow the lead of whoever is directing the work - they sign it, so their
+  judgement decides.
+- Ask before adding or removing an abstraction (A6). "I cannot see what this is
+  for" is a question, not a finding.
 
 ## Testing
 
