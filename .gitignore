@@ -44,3 +44,4 @@ Thumbs.db
 
 # MkDocs site output.
 /site/
+__pycache__/

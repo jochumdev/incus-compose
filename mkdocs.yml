@@ -9,6 +9,7 @@ repo_url: https://github.com/lxc/incus-compose
 docs_dir: docs
 exclude_docs: |
   presentations/
+  /hooks/
 
 theme:
   name: material
@@ -35,6 +36,9 @@ theme:
 
 extra_css:
   - stylesheets/extra.css
+
+hooks:
+  - docs/hooks/cache.py
 
 markdown_extensions:
   - tables
