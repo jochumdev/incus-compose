@@ -823,6 +823,8 @@ func newRootCommand() *cli.Command {
 			logger := initLogger(cmd.Bool("debug") || cmd.Bool("trace"), noColor, logWriter)
 
 			logger.Debug("incus-compose", "version", version.Current())
+			shared.LogRuntime(logger)
+
 			ctx = context.WithValue(ctx, loggerKey{}, logger)
 
 			// Commands that don't need an Incus client connection. Before is

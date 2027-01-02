@@ -17,6 +17,9 @@ form.
 
 - `ls --empty` lists what `ls --all` does, plus projects without instances, such
   as those `down` left empty. (by @jochumdev)
+- Debug logging of `incus-compose`, `ic-healthd` and `ic-dns` shows the Go
+  version, platform, CPU count, `GOMAXPROCS`, `GOMEMLIMIT` and `GOGC` at
+  startup. (by @jochumdev)
 
 ### Changed
 

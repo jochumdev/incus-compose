@@ -328,6 +328,8 @@ func action(ctx context.Context, cmd *cli.Command, cfg *config) error {
 		"http", cfg.HTTPAddr,
 	)
 
+	shared.LogRuntime(logger)
+
 	// One attribute each rather than a struct printed with %+v, so a single
 	// field can be grepped out.
 	logger.Debug("configuration",
