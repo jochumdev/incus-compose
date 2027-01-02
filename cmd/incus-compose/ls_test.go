@@ -170,6 +170,7 @@ func TestBuildLsEntries(t *testing.T) {
 	tests := []struct {
 		name    string
 		all     bool
+		empty   bool
 		filters []string
 		want    []lsEntry
 	}{
@@ -183,8 +184,19 @@ func TestBuildLsEntries(t *testing.T) {
 			},
 		},
 		{
-			name: "all includes stopped and empty managed projects with full status",
+			name: "all includes stopped projects but none without counted instances",
 			all:  true,
+			want: []lsEntry{
+				{Name: "alpha", Status: "exited(1), running(2)", ConfigFiles: ""},
+				{Name: "paused-app", Status: "paused(1)", ConfigFiles: ""},
+				{Name: "stopped-app", Status: "exited(2)", ConfigFiles: ""},
+				{Name: "zeta", Status: "running(1)", ConfigFiles: ""},
+			},
+		},
+		{
+			name:  "empty adds projects without counted instances",
+			all:   true,
+			empty: true,
 			want: []lsEntry{
 				{Name: "alpha", Status: "exited(1), running(2)", ConfigFiles: ""},
 				{Name: "empty-app", Status: "", ConfigFiles: ""},
@@ -199,7 +211,6 @@ func TestBuildLsEntries(t *testing.T) {
 			all:     true,
 			filters: []string{"name=-app$"},
 			want: []lsEntry{
-				{Name: "empty-app", Status: "", ConfigFiles: ""},
 				{Name: "paused-app", Status: "paused(1)", ConfigFiles: ""},
 				{Name: "stopped-app", Status: "exited(2)", ConfigFiles: ""},
 			},
@@ -236,7 +247,7 @@ func TestBuildLsEntries(t *testing.T) {
 			filters, err := parseLsFilters(tt.filters)
 			require.NoError(t, err)
 
-			got := buildLsEntries(projects, instances, exclude, tt.all, filters)
+			got := buildLsEntries(projects, instances, exclude, tt.all, tt.empty, filters)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -451,6 +462,18 @@ func TestLsCommand(t *testing.T) {
 		assert.Equal(t, "[]\n", out)
 	})
 
+	t.Run("empty alone includes stopped project with its status", func(t *testing.T) {
+		out, err := runLsSubprocess(ctx, t, emptyDir, "ls", "--empty", "--format", "json", "--filter", "name=^"+pnStop+"$")
+		require.NoError(t, err)
+
+		var entries []lsEntry
+		err = json.Unmarshal([]byte(out), &entries)
+		require.NoError(t, err)
+		require.Equal(t, []lsEntry{
+			{Name: pnStop, Status: "exited(1)", ConfigFiles: ""},
+		}, entries)
+	})
+
 	t.Run("all includes stopped project", func(t *testing.T) {
 		out, err := runLsSubprocess(ctx, t, emptyDir, "ls", "--all", "--format", "json", "--filter", "name=^"+pnStop+"$")
 		require.NoError(t, err)
@@ -497,15 +520,15 @@ func TestLsCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("down without --project keeps empty project in ls --all", func(t *testing.T) {
+	t.Run("down without --project keeps empty project in ls --empty only", func(t *testing.T) {
 		_, err := testlib.RunCompose(ctx, t, pnStop, "", nil, "-f", composeStop, "down")
 		require.NoError(t, err)
 
-		out, err := runLsSubprocess(ctx, t, emptyDir, "ls", "--format", "json", "--filter", "name=^"+pnStop+"$")
+		out, err := runLsSubprocess(ctx, t, emptyDir, "ls", "--all", "--format", "json", "--filter", "name=^"+pnStop+"$")
 		require.NoError(t, err)
 		assert.Equal(t, "[]\n", out)
 
-		out, err = runLsSubprocess(ctx, t, emptyDir, "ls", "--all", "--format", "json", "--filter", "name=^"+pnStop+"$")
+		out, err = runLsSubprocess(ctx, t, emptyDir, "ls", "--empty", "--format", "json", "--filter", "name=^"+pnStop+"$")
 		require.NoError(t, err)
 
 		var entries []lsEntry
@@ -516,11 +539,11 @@ func TestLsCommand(t *testing.T) {
 		}, entries)
 	})
 
-	t.Run("down --project removes project from ls --all", func(t *testing.T) {
+	t.Run("down --project removes project from ls --empty", func(t *testing.T) {
 		_, err := testlib.RunCompose(ctx, t, pnStop, "", nil, "-f", composeStop, "down", "--project")
 		require.NoError(t, err)
 
-		out, err := runLsSubprocess(ctx, t, emptyDir, "ls", "--all", "--format", "json", "--filter", "name=^"+pnStop+"$")
+		out, err := runLsSubprocess(ctx, t, emptyDir, "ls", "--empty", "--format", "json", "--filter", "name=^"+pnStop+"$")
 		require.NoError(t, err)
 		assert.Equal(t, "[]\n", out)
 	})

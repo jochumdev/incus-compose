@@ -73,7 +73,7 @@ func lsInstanceStatus(inst incusApi.InstanceFull) string {
 	}
 }
 
-func buildLsEntries(projects []incusApi.Project, instances []incusApi.InstanceFull, excludeProjects []string, all bool, filters []lsNameFilter) []lsEntry {
+func buildLsEntries(projects []incusApi.Project, instances []incusApi.InstanceFull, excludeProjects []string, all, empty bool, filters []lsNameFilter) []lsEntry {
 	managed := make(map[string]map[string]int)
 
 	for _, proj := range projects {
@@ -118,7 +118,7 @@ func buildLsEntries(projects []incusApi.Project, instances []incusApi.InstanceFu
 
 	for _, name := range slices.Sorted(maps.Keys(managed)) {
 		counts := managed[name]
-		if !all && len(counts) == 0 {
+		if !empty && len(counts) == 0 {
 			continue
 		}
 
@@ -184,6 +184,11 @@ func newLsCommand() *cli.Command {
 				Sources: cli.EnvVars("INCUS_COMPOSE_LS_ALL"),
 			},
 			&cli.BoolFlag{
+				Name:    "empty",
+				Usage:   "Like --all, and show projects without instances",
+				Sources: cli.EnvVars("INCUS_COMPOSE_LS_EMPTY"),
+			},
+			&cli.BoolFlag{
 				Name:    "quiet",
 				Aliases: []string{"q"},
 				Usage:   "Only display project names",
@@ -247,7 +252,7 @@ func newLsCommand() *cli.Command {
 				client.SanitizeProjectName(cmd.Root().String("image-cache")),
 			}
 
-			entries := buildLsEntries(projects, instances, exclude, cmd.Bool("all"), filters)
+			entries := buildLsEntries(projects, instances, exclude, cmd.Bool("all") || cmd.Bool("empty"), cmd.Bool("empty"), filters)
 
 			w := cmd.Root().Writer
 			if w == nil {

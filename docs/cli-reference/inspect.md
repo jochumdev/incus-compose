@@ -10,7 +10,8 @@ incus-compose ls
 
 | Option          | Description                                                          |
 | --------------- | -------------------------------------------------------------------- |
-| `-a`, `--all`   | Include stopped projects, and those `down` left empty                |
+| `-a`, `--all`   | Include stopped projects                                             |
+| `--empty`       | Like `--all`, and include projects without instances                 |
 | `-q`, `--quiet` | Only names                                                           |
 | `--format`      | `table` (default), `compact` or `json`; `,noheader` drops the header |
 | `--filter`      | `name=<regex>` (repeatable)                                          |
@@ -18,10 +19,13 @@ incus-compose ls
 `STATUS` counts the instances, for example `running(2)`, or
 `exited(1), running(2)` with `--all`. Sidecars and one-offs are not counted.
 
+`down` keeps the Incus project, and volumes in it. `--empty` lists such projects
+with an empty `STATUS`; [`down --project`](up-and-down.md#down) deletes them.
+
 `--format json` has the keys of `docker compose ls`: `Name`, `Status` and
 `ConfigFiles`.
 
-_Since v1.5.0_
+_Since v1.5.0_. `--empty` since v1.5.4
 
 ## ps
 
