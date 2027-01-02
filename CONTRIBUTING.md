@@ -105,9 +105,9 @@ and avoid fields or lazy getters whose only purpose is deferred construction.
 
 An interface, a plugin seam, a layer - each is a bet on what will vary, and what
 settles it is where the project is going, which is not in the tree. Adding one
-is a decision for the maintainers. Taking one away is welcome
-where it is genuinely unearned, but "I cannot see what this is for" is not the
-same finding as "this is for nothing", and the difference is one question.
+is a decision for the maintainers. Taking one away is welcome where it is
+genuinely unearned, but "I cannot see what this is for" is not the same finding
+as "this is for nothing", and the difference is one question.
 
 #### A7. A parameter carries no more than the body uses
 
