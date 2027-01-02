@@ -17,6 +17,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/lxc/incus-compose/client"
+	"github.com/lxc/incus-compose/iclient"
 	"github.com/lxc/incus-compose/project"
 	"github.com/lxc/incus-compose/shared"
 )
@@ -263,24 +264,19 @@ func dnsCreateToken(ctx context.Context, c *client.Client, global bool, restrict
 }
 
 // dnsRevokeCert removes the sidecar's trust certificate.
-func dnsRevokeCert(ctx context.Context, c *client.Client, global bool) error {
-	gConn, err := c.GlobalConnection()
-	if err != nil {
-		return fmt.Errorf("while getting a global connection: %w", err)
-	}
-
-	certs, err := gConn.GetCertificates(ctx)
+func dnsRevokeCert(ctx context.Context, conn *iclient.Connection, incusProject string, global bool) error {
+	certs, err := conn.GetCertificates(ctx)
 	if err != nil {
 		return fmt.Errorf("listing certificates: %w", err)
 	}
 
-	want := dnsCertName(c.IncusProject(), global)
+	want := dnsCertName(incusProject, global)
 	for _, cert := range certs {
 		if cert.Name != want {
 			continue
 		}
 
-		err = gConn.DeleteCertificate(ctx, cert.Fingerprint)
+		err = conn.DeleteCertificate(ctx, cert.Fingerprint)
 		if err != nil {
 			return fmt.Errorf("deleting certificate %s: %w", cert.Fingerprint, err)
 		}
@@ -620,7 +616,12 @@ func dnsTeardown(ctx context.Context, c *client.Client, global bool, timeout tim
 	}
 
 	if !keepVolume {
-		err = dnsRevokeCert(ctx, c, global)
+		conn, err := c.GlobalConnection()
+		if err != nil {
+			return errors.Join(errs, err)
+		}
+
+		err = dnsRevokeCert(ctx, conn, c.IncusProject(), global)
 		if err != nil {
 			errs = errors.Join(errs, fmt.Errorf("revoking the dns cert: %w", err))
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -442,8 +443,8 @@ const restrictedDNSWarning = "Skipping DNS: its sidecar enrolls with a trust tok
 
 // removeDNSACLs removes the resolver-side peer and ACL a project added, so its
 // networks can be deleted. A no-op unless the project uses the shared dns.
-func removeDNSACLs(ctx context.Context, c *client.Client, p *project.Project) error {
-	projectConfig, err := c.Global().ProjectConfig(p.Name)
+func removeDNSACLs(ctx context.Context, gc *client.GlobalClient, p *project.Project, resources map[string][]client.Resource) error {
+	projectConfig, err := gc.ProjectConfig(p.Name)
 	if err != nil {
 		return err
 	}
@@ -452,17 +453,22 @@ func removeDNSACLs(ctx context.Context, c *client.Client, p *project.Project) er
 		return nil
 	}
 
-	release, err := c.Global().Lock(ctx, "network/"+defaultGlobalNetwork, 30*time.Second)
+	// Before the lock, which creates the global project to live in.
+	sysClient, err := gc.EnsureProject(gc.GlobalProject())
+	if incusApi.StatusErrorCheck(err, http.StatusNotFound) {
+		return nil
+	}
+
 	if err != nil {
-		c.LogError("Locking the shared DNS network", "error", err)
+		return err
+	}
+
+	release, err := gc.Lock(ctx, "network/"+defaultGlobalNetwork, 30*time.Second)
+	if err != nil {
+		gc.LogError("Locking the shared DNS network", "error", err)
 		return err
 	}
 	defer release()
-
-	sysClient, err := c.Global().EnsureProject(c.Global().GlobalProject())
-	if err != nil {
-		return err
-	}
 
 	err = sysClient.Open()
 	if err != nil {
@@ -491,20 +497,13 @@ func removeDNSACLs(ctx context.Context, c *client.Client, p *project.Project) er
 		return err
 	}
 
-	// No placement: this runs on the way down, which places nothing, and
-	// resolving it would refuse scaled local-storage services the up allowed.
-	pResources, err := p.Resources(ctx, c, project.ResourcesNoPlacement())
-	if err != nil {
-		return err
-	}
-
 	// The ACL references the peer, and the peer is mutual, so the order is:
 	// ACL, project-side peer, resolver-side peer.
 	errs := resolverNet.RemoveACL(ctx, fmt.Sprintf("%s-dns", p.Name))
 
 	seen := map[[2]string]bool{}
 
-	for _, list := range pResources {
+	for _, list := range resources {
 		for _, r := range list {
 			net, ok := r.(*client.Network)
 			if !ok {
@@ -531,7 +530,7 @@ func removeDNSACLs(ctx context.Context, c *client.Client, p *project.Project) er
 
 			if net.Config.External {
 				incusNet := net.State().IncusNetwork
-				if incusNet != nil && usedByOtherProject(incusNet.UsedBy, c.IncusProject()) {
+				if incusNet != nil && usedByOtherProject(incusNet.UsedBy, client.SanitizeProjectName(p.Name)) {
 					continue
 				}
 			}
@@ -540,6 +539,31 @@ func removeDNSACLs(ctx context.Context, c *client.Client, p *project.Project) er
 			errs = errors.Join(errs, net.RemovePeer(ctx, peer))
 			errs = errors.Join(errs, resolverNet.RemovePeer(ctx, peer))
 		}
+	}
+
+	if resolverNet.Type(ctx) != "ovn" {
+		return errs
+	}
+
+	conn, err := gc.Connection()
+	if err != nil {
+		return errors.Join(errs, err)
+	}
+
+	peers, err := conn.GetNetworkPeers(ctx, resolverNet.IncusProject(), resolverNet.IncusName())
+	if err != nil {
+		return errors.Join(errs, fmt.Errorf("listing network peers: %w", err))
+	}
+
+	// A project deleted by hand leaves dead peers without a target, so only
+	// the name from dnsPeerName is left to go by.
+	for _, peer := range peers {
+		if peer.Status != incusApi.NetworkStatusErrored || peer.TargetProject != "" ||
+			!strings.HasPrefix(peer.Name, client.SanitizeProjectName(p.Name)+"-") || !strings.HasSuffix(peer.Name, "-dns") {
+			continue
+		}
+
+		errs = errors.Join(errs, resolverNet.RemovePeer(ctx, peer.Name))
 	}
 
 	return errs

@@ -540,16 +540,10 @@ func TestE2EUpgradeNonOVNToOVN(t *testing.T) {
 
 		// Revoke the sidecar certificates this run enrolled before the project
 		// goes: the trust store is server-wide and outlives the project.
-		hc, err := gc.EnsureProject(globalProject)
-		if err == nil {
-			if err = hc.Open(); err == nil {
-				_ = healthdRevokeCert(ctx, hc, true)
-				_ = dnsRevokeCert(ctx, hc, true)
-				_ = hc.Done()
-			}
-		}
+		_ = healthdRevokeCert(ctx, conn, client.SanitizeProjectName(globalProject), true)
+		_ = dnsRevokeCert(ctx, conn, client.SanitizeProjectName(globalProject), true)
 
-		err = gc.DeleteProject(globalProject, true)
+		err := gc.DeleteProject(globalProject, true)
 		if err != nil {
 			t.Errorf("deleting the global project %s: %v", globalProject, err)
 		}

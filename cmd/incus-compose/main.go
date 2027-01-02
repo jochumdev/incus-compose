@@ -59,6 +59,9 @@ const shellCompletionFlag = "--generate-shell-completion"
 type noColorKey struct{}
 type progressModeKey struct{}
 
+// descriptionFormat describes what incus-compose creates, as <project>:<name>.
+const descriptionFormat = "incus-compose: %s"
+
 // errLogged is an internal sentinel error, return it to silence the error but exit 1.
 var errLogged = client.NewError("Logged error")
 
@@ -870,7 +873,7 @@ func newRootCommand() *cli.Command {
 				client.ClientToolsVolume(toolsVolume),
 				client.ClientToolsMount(toolsMount),
 				client.ClientSleepImage(sleepImage()),
-				client.ClientDescriptionFormat("incus-compose: %s"),
+				client.ClientDescriptionFormat(descriptionFormat),
 				client.ClientLogger(logger),
 				client.ClientStdout(cmd.Writer),
 				client.ClientStderrWriter(logWriter),

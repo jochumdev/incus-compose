@@ -141,6 +141,13 @@ incus-compose down [SERVICE...]
 | `--no-dns`           | Leave the project's own ic-dns alone. _Since v1.4.0_                                                    |
 | `--scale`            | Number of instances, if it differs from the compose file. _Since v1.1.0_                                |
 
+`--project` removes everything in the Incus project, including instances,
+volumes and images you added by hand. It cannot be combined with service names.
+
+Without an Incus project `down` says so and succeeds. `down --project` then
+still removes what a project deleted by hand leaves behind: the certificates of
+its sidecars, its bridge networks and its DNS setup.
+
 `down` never touches the shared sidecars.
 
 Volumes that

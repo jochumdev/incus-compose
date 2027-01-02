@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	incusApi "github.com/lxc/incus/v7/shared/api"
@@ -210,7 +213,15 @@ func down(ctx context.Context, p *project.Project, c *client.Client, args downAr
 	// they have to be removed first or the delete fails with "in use".
 	networksGo := args.Project || (len(args.Services) == 0 && !args.NoNetworks)
 	if networksGo && !p.ClientConfig.DNS.Disabled {
-		err := removeDNSACLs(ctx, c, p)
+		// No placement: this runs on the way down, which places nothing, and
+		// resolving it would refuse scaled local-storage services the up allowed.
+		dnsResources, err := p.Resources(ctx, c, project.ResourcesNoPlacement())
+		if err != nil {
+			c.LogError("Getting project resources", "error", err)
+			return errLogged.Wrap(err)
+		}
+
+		err = removeDNSACLs(ctx, c.Global(), p, dnsResources)
 		if err != nil {
 			c.LogError("Removing the shared DNS wiring", "error", err)
 			return errLogged.Wrap(err)
@@ -232,13 +243,18 @@ func down(ctx context.Context, p *project.Project, c *client.Client, args downAr
 		// sidecar certificates before it goes. They match by project-derived
 		// name, so this only ever removes this project's own — even when a
 		// plain down already deleted the sidecar instances.
+		conn, err := c.GlobalConnection()
+		if err != nil {
+			return err
+		}
+
 		global := c.IncusProject() == c.Global().GlobalProject()
-		err := healthdRevokeCert(ctx, c, global)
+		err = healthdRevokeCert(ctx, conn, c.IncusProject(), global)
 		if err != nil {
 			c.LogWarn("Revoking the healthd certificate", "error", err)
 			errDel = errors.Join(errDel, err)
 		}
-		err = dnsRevokeCert(ctx, c, false)
+		err = dnsRevokeCert(ctx, conn, c.IncusProject(), false)
 		if err != nil {
 			c.LogWarn("Revoking the dns certificate", "error", err)
 			errDel = errors.Join(errDel, err)
@@ -260,6 +276,63 @@ func down(ctx context.Context, p *project.Project, c *client.Client, args downAr
 	}
 
 	return nil
+}
+
+// removeLeftovers removes what a project deleted by hand leaves outside itself:
+// its sidecar certificates, bridge networks with their ACLs, and DNS ACL.
+func removeLeftovers(ctx context.Context, gc *client.GlobalClient, p *project.Project) error {
+	conn, err := gc.Connection()
+	if err != nil {
+		return err
+	}
+
+	incusProject := client.SanitizeProjectName(p.Name)
+	errs := healthdRevokeCert(ctx, conn, incusProject, incusProject == gc.GlobalProject())
+	errs = errors.Join(errs, dnsRevokeCert(ctx, conn, incusProject, false))
+
+	if !p.ClientConfig.DNS.Disabled {
+		err = removeDNSACLs(ctx, gc, p, nil)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("removing the shared DNS wiring: %w", err))
+		}
+	}
+
+	// The description is the only thing on them that names the project.
+	prefix := fmt.Sprintf(descriptionFormat, p.Name) + ":"
+
+	networks, err := conn.GetNetworks(ctx, incusApi.ProjectDefaultName)
+	if err != nil {
+		return errors.Join(errs, fmt.Errorf("listing networks: %w", err))
+	}
+
+	for _, n := range networks {
+		if !n.Managed || !strings.HasPrefix(n.Description, prefix) {
+			continue
+		}
+
+		err = conn.DeleteNetwork(ctx, incusApi.ProjectDefaultName, n.Name)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("deleting network %s: %w", n.Name, err))
+		}
+	}
+
+	acls, err := conn.GetNetworkACLs(ctx, incusApi.ProjectDefaultName)
+	if err != nil {
+		return errors.Join(errs, fmt.Errorf("listing network ACLs: %w", err))
+	}
+
+	for _, acl := range acls {
+		if !strings.HasPrefix(acl.Description, prefix) {
+			continue
+		}
+
+		err = conn.DeleteNetworkACL(ctx, incusApi.ProjectDefaultName, acl.Name)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("deleting network ACL %s: %w", acl.Name, err))
+		}
+	}
+
+	return errs
 }
 
 func newDownCommand() *cli.Command {
@@ -369,6 +442,10 @@ func newDownCommand() *cli.Command {
 				}
 			}
 
+			if cmd.Bool("project") && cmd.Args().Len() > 0 {
+				return errors.New("--project removes the whole project and cannot be used with services; drop --project, or the services")
+			}
+
 			if cmd.Bool("external-healthd") {
 				p.ClientConfig.Healthd.External = true
 			}
@@ -388,13 +465,35 @@ func newDownCommand() *cli.Command {
 				usesDNS = false
 			}
 
-			// Get the per Project client early, gives early errors if the project does not exists
-
 			c, err := globalClient.EnsureProject(
 				p.Name,
-				client.EnsureProjectWithCreate(),
 				client.EnsureProjectWithConfig(p.ClientConfig.XIncus),
 			)
+			// EnsureProject says ErrNotFound for any failed lookup, a broken
+			// connection included, so ask for the status.
+			if incusApi.StatusErrorCheck(err, http.StatusNotFound) {
+				// Incus answers the same for a project the certificate may not see.
+				if globalClient.Restricted() {
+					err = client.ErrRestricted.WithText(fmt.Sprintf(
+						"project %q does not exist or is not one of the certificate's projects", client.SanitizeProjectName(p.Name))).Wrap(err)
+					globalClient.LogError("Getting the incus project", "error", err)
+					return errLogged.Wrap(err)
+				}
+
+				globalClient.LogInfo("The project does not exist", "project", p.Name)
+
+				if !cmd.Bool("project") {
+					return nil
+				}
+
+				err = removeLeftovers(ctx, globalClient, p)
+				if err != nil {
+					globalClient.LogError("Removing what the project left behind", "error", err)
+					return errLogged.Wrap(err)
+				}
+
+				return nil
+			}
 			if err != nil {
 				globalClient.LogError("Getting the incus project", "error", err)
 				return errLogged.Wrap(err)

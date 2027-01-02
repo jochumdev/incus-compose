@@ -18,6 +18,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/lxc/incus-compose/client"
+	"github.com/lxc/incus-compose/iclient"
 	"github.com/lxc/incus-compose/project"
 	"github.com/lxc/incus-compose/shared"
 )
@@ -179,23 +180,18 @@ func healthdCreateToken(ctx context.Context, c *client.Client, restricted bool) 
 }
 
 // healthdRevokeCert removes the healthd's trust-store certificate, if any.
-func healthdRevokeCert(ctx context.Context, c *client.Client, global bool) error {
-	gConn, err := c.GlobalConnection()
-	if err != nil {
-		return fmt.Errorf("while getting a global connection: %w", err)
-	}
-
-	certs, err := gConn.GetCertificates(ctx)
+func healthdRevokeCert(ctx context.Context, conn *iclient.Connection, incusProject string, global bool) error {
+	certs, err := conn.GetCertificates(ctx)
 	if err != nil {
 		return fmt.Errorf("listing certificates: %w", err)
 	}
 
-	want := healthdCertName(c.IncusProject(), global)
+	want := healthdCertName(incusProject, global)
 	for _, cert := range certs {
 		if cert.Name != want {
 			continue
 		}
-		if err := gConn.DeleteCertificate(ctx, cert.Fingerprint); err != nil {
+		if err := conn.DeleteCertificate(ctx, cert.Fingerprint); err != nil {
 			return fmt.Errorf("deleting certificate %s: %w", cert.Fingerprint, err)
 		}
 	}
@@ -574,7 +570,13 @@ func healthdTeardown(ctx context.Context, c *client.Client, global bool, timeout
 		errs = errors.Join(errs, fmt.Errorf("deleting healthd resources: %w", err))
 	}
 
-	if err := healthdRevokeCert(ctx, c, global); err != nil {
+	conn, err := c.GlobalConnection()
+	if err != nil {
+		return errors.Join(errs, err)
+	}
+
+	err = healthdRevokeCert(ctx, conn, c.IncusProject(), global)
+	if err != nil {
 		errs = errors.Join(errs, fmt.Errorf("revoking the healthd cert: %w", err))
 	}
 
