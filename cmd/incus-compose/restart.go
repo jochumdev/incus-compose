@@ -8,38 +8,49 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-func newRestartCommand() *cli.Command {
+func newRestartCommand(g *globalFlags) *cli.Command {
+	var timeout time.Duration
+	var withDeps bool
+	var scales []string
+	var services []string
+
 	return &cli.Command{
-		Name:          "restart",
-		Usage:         "Restart running services",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "restart",
+		Usage:     "Restart running services",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for stopping and starting",
-				Value:   2 * time.Minute,
-				Sources: cli.EnvVars("INCUS_COMPOSE_RESTART_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for stopping and starting",
+				Value:       2 * time.Minute,
+				Destination: &timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RESTART_TIMEOUT"),
 			},
 			&cli.BoolFlag{
-				Name:    "with-deps",
-				Usage:   "Also restart linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RESTART_WITH_DEPS"),
+				Name:        "with-deps",
+				Usage:       "Also restart linked services",
+				Destination: &withDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RESTART_WITH_DEPS"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "scale",
-				Usage:   "Scale SERVICE to NUM instances (service=num)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_SCALE"),
+				Name:        "scale",
+				Usage:       "Scale SERVICE to NUM instances (service=num)",
+				Destination: &scales,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_SCALE"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			scale, err := parseScale(cmd.StringSlice("scale"))
+			scale, err := parseScale(scales)
 			if err != nil {
 				return err
 			}
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -51,11 +62,8 @@ func newRestartCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			services := cmd.Args().Slice()
-			withDeps := cmd.Bool("with-deps")
-			timeout := cmd.Duration("timeout")
-			workers := cmd.Root().Int("workers")
-			debug := cmd.Root().Bool("debug")
+			workers := g.Workers
+			debug := g.Debug
 			writer := cmd.Root().ErrWriter
 
 			var progress *progressRenderer

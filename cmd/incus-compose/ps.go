@@ -19,49 +19,64 @@ import (
 
 // newPsCommand implements `incus-compose ps`
 // Mirrors docker-compose ps semantics (instances-only, -a, -q, --services, format table/json).
-func newPsCommand() *cli.Command {
+func newPsCommand(g *globalFlags) *cli.Command {
+	var all bool
+	var quiet bool
+	var onlyNames bool
+	var format string
+	var withDeps bool
+	var services []string
+
 	return &cli.Command{
-		Name:          "ps",
-		Usage:         "List containers (instances)",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "ps",
+		Usage:     "List containers (instances)",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "all",
-				Aliases: []string{"a"},
-				Usage:   "Show all containers (including stopped ones)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PS_ALL"),
+				Name:        "all",
+				Aliases:     []string{"a"},
+				Usage:       "Show all containers (including stopped ones)",
+				Destination: &all,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PS_ALL"),
 			},
 			&cli.BoolFlag{
-				Name:    "quiet",
-				Aliases: []string{"q"},
-				Usage:   "Only display Incus instance names",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PS_QUIET"),
+				Name:        "quiet",
+				Aliases:     []string{"q"},
+				Usage:       "Only display Incus instance names",
+				Destination: &quiet,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PS_QUIET"),
 			},
 			&cli.BoolFlag{
-				Name:    "services",
-				Usage:   "Display services (compose service names) instead of instances",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PS_SERVICES"),
+				Name:        "services",
+				Usage:       "Display services (compose service names) instead of instances",
+				Destination: &onlyNames,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PS_SERVICES"),
 			},
 			&cli.StringFlag{
-				Name:  "format",
-				Usage: "Format the output. Values: [table | compact | json]",
-				Value: "table",
+				Name:        "format",
+				Usage:       "Format the output. Values: [table | compact | json]",
+				Value:       "table",
+				Destination: &format,
 				Action: func(ctx context.Context, cmd *cli.Command, v string) error {
 					return validateListFormat(v, "table", "compact", "json")
 				},
 				Sources: cli.EnvVars("INCUS_COMPOSE_PS_FORMAT"),
 			},
 			&cli.BoolFlag{
-				Name:    "with-deps",
-				Usage:   "Also list linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PS_WITH_DEPS"),
+				Name:        "with-deps",
+				Usage:       "Also list linked services",
+				Destination: &withDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PS_WITH_DEPS"),
 			},
 		},
 		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -74,12 +89,12 @@ func newPsCommand() *cli.Command {
 			}
 
 			args := filterResourcesArgs{
-				OnlyServices:     cmd.Args().Slice(),
-				WithDependencies: cmd.Bool("with-deps"),
+				OnlyServices:     services,
+				WithDependencies: withDeps,
 			}
 			myResources := filterResources(p, resources, args)
 
-			stack := client.NewStack(c, client.StackWorkers(cmd.Root().Int("workers")))
+			stack := client.NewStack(c, client.StackWorkers(g.Workers))
 
 			order, err := p.ServiceOrder(false)
 			if err != nil {
@@ -113,7 +128,7 @@ func newPsCommand() *cli.Command {
 			addIfMatches := func(e psEntry) {
 				// By default omit non-running unless --all. A paused service
 				// still counts, as it does in docker.
-				if !cmd.Bool("all") && e.Status != "Running" && e.Status != "Frozen" {
+				if !all && e.Status != "Running" && e.Status != "Frozen" {
 					return
 				}
 				entries = append(entries, e)
@@ -181,7 +196,7 @@ func newPsCommand() *cli.Command {
 				}
 
 				addIfMatches(entry)
-				if cmd.Bool("services") {
+				if onlyNames {
 					seenServices[entry.Service] = struct{}{}
 				}
 			}
@@ -257,7 +272,7 @@ func newPsCommand() *cli.Command {
 						Addresses: []string{},
 						Ports:     psPorts(o.Devices),
 					}
-					if !cmd.Bool("services") {
+					if !onlyNames {
 						addIfMatches(e)
 					}
 				}
@@ -275,7 +290,7 @@ func newPsCommand() *cli.Command {
 			}
 
 			// If --services: print deduped service names (respecting -a filter)
-			if cmd.Bool("services") {
+			if onlyNames {
 				services := []string{}
 				for s := range seenServices {
 					services = append(services, s)
@@ -289,7 +304,7 @@ func newPsCommand() *cli.Command {
 			}
 
 			// If quiet: print Incus instance names only
-			if cmd.Bool("quiet") {
+			if quiet {
 				for _, e := range entries {
 					_, _ = fmt.Fprintln(w, e.IncusName)
 				}
@@ -297,7 +312,6 @@ func newPsCommand() *cli.Command {
 			}
 
 			// Output formatting
-			format := cmd.String("format")
 			switch strings.SplitN(format, ",", 2)[0] {
 			case "table", "compact":
 				header := []string{"NAME", "SERVICE", "INCUS_NAME", "IMAGE", "STATUS", "ADDRESSES", "PORTS"}

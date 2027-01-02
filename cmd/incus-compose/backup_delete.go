@@ -11,22 +11,30 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newBackupDeleteCommand() *cli.Command {
+func newBackupDeleteCommand(g *globalFlags) *cli.Command {
+	var keepLast int
+	var timestamp string
+	var pool string
+
 	return &cli.Command{
 		Name:      "delete",
 		Usage:     "Delete a backup, or prune all but the newest ones",
 		ArgsUsage: "[TIMESTAMP]",
+		Arguments: []cli.Argument{
+			&cli.StringArg{Name: "timestamp", Destination: &timestamp},
+		},
 		Flags: []cli.Flag{
 			&cli.IntFlag{
-				Name:    "keep-last",
-				Usage:   "Delete every backup but the newest N",
-				Value:   -1,
-				Sources: cli.EnvVars("INCUS_COMPOSE_BACKUP_DELETE_KEEP_LAST"),
+				Name:        "keep-last",
+				Usage:       "Delete every backup but the newest N",
+				Value:       -1,
+				Destination: &keepLast,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_BACKUP_DELETE_KEEP_LAST"),
 			},
-			backupPoolFlag(),
+			backupPoolFlag(&pool),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -38,9 +46,6 @@ func newBackupDeleteCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			keepLast := cmd.Int("keep-last")
-			timestamp := cmd.Args().First()
-
 			switch {
 			case timestamp == "" && keepLast < 0:
 				return errors.New("pass either a timestamp or --keep-last")
@@ -48,7 +53,7 @@ func newBackupDeleteCommand() *cli.Command {
 				return errors.New("pass a timestamp or --keep-last, not both")
 			}
 
-			backupConfig := resolveBackupConfig(cmd, p, c)
+			backupConfig := resolveBackupConfig(pool, p, c)
 
 			bc, err := backupClient(c)
 			if err != nil {

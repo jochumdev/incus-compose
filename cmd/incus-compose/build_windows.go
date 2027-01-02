@@ -9,13 +9,13 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-func newBuildCommand() *cli.Command {
+func newBuildCommand(g *globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:          "build",
 		Usage:         "Build or rebuild service images",
 		Category:      "compose",
 		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "no-cache",

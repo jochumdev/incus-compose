@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/urfave/cli/v3"
-
 	"github.com/lxc/incus-compose/client"
 	"github.com/lxc/incus-compose/project"
 	"github.com/lxc/incus-compose/shared"
@@ -28,8 +26,8 @@ type dnsTarget struct {
 }
 
 // dnsProject loads the compose project a dns command was run in.
-func dnsProject(ctx context.Context, cmd *cli.Command) (*project.Project, error) {
-	p, err := project.New().Load(ctx, buildLoadOptions(ctx, cmd)...)
+func dnsProject(ctx context.Context, g *globalFlags) (*project.Project, error) {
+	p, err := project.New().Load(ctx, buildLoadOptions(ctx, g)...)
 	if errors.Is(err, project.ErrNoComposeFile) {
 		return nil, nil
 	}
@@ -135,8 +133,8 @@ func findDNS(ctx context.Context, c *client.Client) (string, string, error) {
 }
 
 // resolveDNSTarget finds the daemon to act on and opens the client owning it.
-func resolveDNSTarget(ctx context.Context, cmd *cli.Command, gc *client.GlobalClient) (*dnsTarget, func(), error) {
-	p, err := dnsProject(ctx, cmd)
+func resolveDNSTarget(ctx context.Context, g *globalFlags, gc *client.GlobalClient) (*dnsTarget, func(), error) {
+	p, err := dnsProject(ctx, g)
 	if err != nil {
 		return nil, nil, fmt.Errorf("configuring the project: %w", err)
 	}

@@ -665,16 +665,16 @@ func dnsResolve(p *project.Project, c *client.Client) (*client.Client, *client.I
 	return c, inst, nil
 }
 
-func newDNSCommand() *cli.Command {
+func newDNSCommand(g *globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:     "dns",
 		Usage:    "Manage the ic-dns sidecar",
 		Category: "extensions",
 		Commands: []*cli.Command{
-			newDNSLogsCommand(),
-			newDNSStatusCommand(),
-			newDNSUpCommand(),
-			newDNSDownCommand(),
+			newDNSLogsCommand(g),
+			newDNSStatusCommand(g),
+			newDNSUpCommand(g),
+			newDNSDownCommand(g),
 		},
 	}
 }

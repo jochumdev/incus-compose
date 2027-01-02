@@ -6,7 +6,7 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-func newHealthdReloadCommand() *cli.Command {
+func newHealthdReloadCommand(g *globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:  "reload",
 		Usage: "Send SIGHUP to the ic-healthd process",
@@ -21,7 +21,7 @@ func newHealthdReloadCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveHealthdTarget(ctx, cmd, globalClient)
+			target, done, err := resolveHealthdTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding healthd", "error", err)
 				return errLogged.Wrap(err)
@@ -30,7 +30,7 @@ func newHealthdReloadCommand() *cli.Command {
 
 			hc, h := target.client, target.instance
 
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress := newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor, "healthd reload")
 				progress.Start(ctx, hc)
 				defer progress.Stop(hc)

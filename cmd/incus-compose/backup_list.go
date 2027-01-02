@@ -18,34 +18,38 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newBackupListCommand() *cli.Command {
+func newBackupListCommand(g *globalFlags) *cli.Command {
+	var format string
+	var pool string
+
 	return &cli.Command{
 		Name:  "list",
 		Usage: "List backups of project volumes",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:  "format",
-				Usage: "Format the output. Values: [table | compact | yaml | json]",
-				Value: "table",
+				Name:        "format",
+				Usage:       "Format the output. Values: [table | compact | yaml | json]",
+				Value:       "table",
+				Destination: &format,
 				Action: func(ctx context.Context, cmd *cli.Command, v string) error {
 					return validateListFormat(v, "table", "compact", "yaml", "json")
 				},
 				Sources: cli.EnvVars("INCUS_COMPOSE_BACKUP_LIST_FORMAT"),
 			},
-			backupPoolFlag(),
+			backupPoolFlag(&pool),
 		},
 		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
 
-			backupConfig := resolveBackupConfig(cmd, p, c)
+			backupConfig := resolveBackupConfig(pool, p, c)
 
 			bc, err := c.Global().EnsureProject(c.Project() + backupProjectSuffix)
 			if errors.Is(err, client.ErrNotFound) {
-				return printBackupList(cmd.Root().Writer, cmd.String("format"), nil, backupConfig, noColor(ctx))
+				return printBackupList(cmd.Root().Writer, format, nil, backupConfig, noColor(ctx))
 			}
 			if err != nil {
 				c.LogError("Getting the backup project", "error", err)
@@ -73,7 +77,7 @@ func newBackupListCommand() *cli.Command {
 				}
 			}
 
-			return printBackupList(cmd.Root().Writer, cmd.String("format"), manifests, backupConfig, noColor(ctx))
+			return printBackupList(cmd.Root().Writer, format, manifests, backupConfig, noColor(ctx))
 		},
 	}
 }

@@ -31,37 +31,38 @@ const (
 	backupProjectSuffix = "-backup"
 )
 
-func newBackupCommand() *cli.Command {
+func newBackupCommand(g *globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:     "backup",
 		Usage:    "Snapshot project data volumes into a backup project",
 		Category: "extensions",
 		Commands: []*cli.Command{
-			newBackupCreateCommand(),
-			newBackupListCommand(),
-			newBackupVerifyCommand(),
-			newBackupRestoreCommand(),
-			newBackupDeleteCommand(),
+			newBackupCreateCommand(g),
+			newBackupListCommand(g),
+			newBackupVerifyCommand(g),
+			newBackupRestoreCommand(g),
+			newBackupDeleteCommand(g),
 		},
 	}
 }
 
 // backupPoolFlag is the pool override every backup subcommand takes.
-func backupPoolFlag() cli.Flag {
+func backupPoolFlag(pool *string) cli.Flag {
 	return &cli.StringFlag{
-		Name:    "pool",
-		Usage:   "Storage pool for backup volumes (overrides x-incus-compose.backup.pool)",
-		Sources: cli.EnvVars("INCUS_COMPOSE_BACKUP_POOL"),
+		Name:        "pool",
+		Usage:       "Storage pool for backup volumes (overrides x-incus-compose.backup.pool)",
+		Sources:     cli.EnvVars("INCUS_COMPOSE_BACKUP_POOL"),
+		Destination: pool,
 	}
 }
 
 // resolveBackupConfig fills the compose file's backup config from the flags and
 // the project's defaults. Timestamp and Name are the caller's to set.
-func resolveBackupConfig(cmd *cli.Command, p *project.Project, c *client.Client) client.BackupConfig {
+func resolveBackupConfig(pool string, p *project.Project, c *client.Client) client.BackupConfig {
 	cfg := p.ClientConfig.Backup
 
-	if cmd.String("pool") != "" {
-		cfg.Pool = cmd.String("pool")
+	if pool != "" {
+		cfg.Pool = pool
 	}
 
 	if cfg.Pool == "" {
@@ -197,25 +198,35 @@ func pickBackupManifestByName(manifests []backupManifest, name string) (backupMa
 	return matched[0], nil
 }
 
-func newBackupCreateCommand() *cli.Command {
+func newBackupCreateCommand(g *globalFlags) *cli.Command {
+	var backupName string
+	var live bool
+	var services []string
+	var pool string
+
 	return &cli.Command{
-		Name:          "create",
-		Usage:         "Create a backup of project volumes",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "create",
+		Usage:     "Create a backup of project volumes",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:  "name",
-				Usage: "Name for this backup",
+				Name:        "name",
+				Usage:       "Name for this backup",
+				Destination: &backupName,
 			},
 			&cli.BoolFlag{
-				Name:  "live",
-				Usage: "Snapshot volumes while services are running (crash-consistent)",
+				Name:        "live",
+				Usage:       "Snapshot volumes while services are running (crash-consistent)",
+				Destination: &live,
 			},
-			backupPoolFlag(),
+			backupPoolFlag(&pool),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd, client.EnsureProjectWithCreate())
+			p, c, err := loadProject(ctx, g, client.EnsureProjectWithCreate())
 			if err != nil {
 				return err
 			}
@@ -227,9 +238,9 @@ func newBackupCreateCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			backupConfig := resolveBackupConfig(cmd, p, c)
-			if cmd.String("name") != "" {
-				backupConfig.Name = cmd.String("name")
+			backupConfig := resolveBackupConfig(pool, p, c)
+			if backupName != "" {
+				backupConfig.Name = backupName
 			}
 			backupConfig.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 
@@ -295,7 +306,7 @@ func newBackupCreateCommand() *cli.Command {
 			}
 
 			myResources := filterResources(p, resources, filterResourcesArgs{
-				OnlyServices: cmd.Args().Slice(),
+				OnlyServices: services,
 				IncludeKinds: []client.Kind{client.KindStorageVolume},
 			})
 
@@ -305,7 +316,7 @@ func newBackupCreateCommand() *cli.Command {
 			}
 
 			var progress *progressRenderer
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress = newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor(ctx), "backup")
 				progress.StartGlobal(ctx, c.Global())
 				defer progress.StopGlobal(c.Global())
@@ -313,14 +324,14 @@ func newBackupCreateCommand() *cli.Command {
 
 			startClient := c.Clone()
 
-			if !cmd.Bool("live") {
+			if !live {
 				// Deferred so a backup that fails does not leave the services stopped.
 				defer func() {
 					err := start(ctx, p, startClient, startArgs{
-						Services: cmd.Args().Slice(),
+						Services: services,
 						Timeout:  2 * time.Minute,
-						Workers:  cmd.Root().Int("workers"),
-						Debug:    cmd.Root().Bool("debug"),
+						Workers:  g.Workers,
+						Debug:    g.Debug,
 						Writer:   cmd.Root().ErrWriter,
 						Progress: progress,
 					})
@@ -330,11 +341,11 @@ func newBackupCreateCommand() *cli.Command {
 				}()
 
 				err = stop(ctx, p, c.Clone(), stopArgs{
-					Services: cmd.Args().Slice(),
+					Services: services,
 					NoDeps:   true,
 					Timeout:  2 * time.Minute,
-					Workers:  cmd.Root().Int("workers"),
-					Debug:    cmd.Root().Bool("debug"),
+					Workers:  g.Workers,
+					Debug:    g.Debug,
 					Writer:   cmd.Root().ErrWriter,
 					Reverse:  true,
 					Progress: progress,
@@ -355,7 +366,7 @@ func newBackupCreateCommand() *cli.Command {
 				return errLogged.Wrap(err)
 			}
 
-			stack := client.NewStack(c, client.StackWorkers(cmd.Root().Int("workers")))
+			stack := client.NewStack(c, client.StackWorkers(g.Workers))
 			stack.AddOrdered(order, myResources)
 
 			c.LogDebug("Ensure", "resources", stack.All())

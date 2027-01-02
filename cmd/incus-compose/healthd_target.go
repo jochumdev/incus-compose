@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/urfave/cli/v3"
-
 	"github.com/lxc/incus-compose/client"
 	"github.com/lxc/incus-compose/project"
 	"github.com/lxc/incus-compose/shared"
@@ -32,8 +30,8 @@ type healthdTarget struct {
 
 // healthdProject loads the compose project a healthd command was run in. No
 // compose file is not an error: the command then acts on the shared daemon.
-func healthdProject(ctx context.Context, cmd *cli.Command) (*project.Project, error) {
-	p, err := project.New().Load(ctx, buildLoadOptions(ctx, cmd)...)
+func healthdProject(ctx context.Context, g *globalFlags) (*project.Project, error) {
+	p, err := project.New().Load(ctx, buildLoadOptions(ctx, g)...)
 	if errors.Is(err, project.ErrNoComposeFile) {
 		return nil, nil
 	}
@@ -47,8 +45,8 @@ func healthdProject(ctx context.Context, cmd *cli.Command) (*project.Project, er
 // With a compose file it follows that project's scope. Without one it goes
 // straight to the shared daemon in the default project, and errors when there
 // is none rather than guessing at a project.
-func resolveHealthdTarget(ctx context.Context, cmd *cli.Command, gc *client.GlobalClient) (*healthdTarget, func(), error) {
-	p, err := healthdProject(ctx, cmd)
+func resolveHealthdTarget(ctx context.Context, g *globalFlags, gc *client.GlobalClient) (*healthdTarget, func(), error) {
+	p, err := healthdProject(ctx, g)
 	if err != nil {
 		return nil, nil, fmt.Errorf("configuring the project: %w", err)
 	}

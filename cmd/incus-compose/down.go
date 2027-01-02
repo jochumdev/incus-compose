@@ -335,27 +335,41 @@ func removeLeftovers(ctx context.Context, gc *client.GlobalClient, p *project.Pr
 	return errs
 }
 
-func newDownCommand() *cli.Command {
+func newDownCommand(g *globalFlags) *cli.Command {
+	var args downArgs
+	var rmi string
+	var images bool
+	var noHealthd bool
+	var noDNS bool
+	var externalHealthd bool
+	var scales []string
+
 	return &cli.Command{
-		Name:          "down",
-		Usage:         "Stop and remove containers",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "down",
+		Usage:     "Stop and remove containers",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &args.Services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:  "project",
-				Usage: "Remove the project",
+				Name:        "project",
+				Usage:       "Remove the project",
+				Destination: &args.Project,
 			},
 			&cli.BoolFlag{
-				Name:    "volumes",
-				Aliases: []string{"v"},
-				Usage:   `Also delete volumes`,
+				Name:        "volumes",
+				Aliases:     []string{"v"},
+				Usage:       `Also delete volumes`,
+				Destination: &args.Volumes,
 			},
 			&cli.StringFlag{
-				Name:    "rmi",
-				Usage:   `Remove images used by services, including the ones instances ran. "local" for known images - all is currently the same as "local".`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DOWN_RMI"),
+				Name:        "rmi",
+				Usage:       `Remove images used by services, including the ones instances ran. "local" for known images - all is currently the same as "local".`,
+				Destination: &rmi,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DOWN_RMI"),
 				Validator: func(v string) error {
 					if v == "" || v == "local" || v == "all" {
 						return nil
@@ -365,54 +379,63 @@ func newDownCommand() *cli.Command {
 				},
 			},
 			&cli.BoolFlag{
-				Name:    "images",
-				Usage:   `Remove known images from the project, including the ones instances ran.`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DOWN_IMAGES"),
+				Name:        "images",
+				Usage:       `Remove known images from the project, including the ones instances ran.`,
+				Destination: &images,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DOWN_IMAGES"),
 			},
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for stopping",
-				Value:   2 * time.Minute,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DOWN_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for stopping",
+				Value:       2 * time.Minute,
+				Destination: &args.Timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DOWN_TIMEOUT"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-deps",
-				Usage:   "Don't stop linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DOWN_NO_DEPS"),
+				Name:        "no-deps",
+				Usage:       "Don't stop linked services",
+				Destination: &args.NoDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DOWN_NO_DEPS"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-healthd",
-				Usage:   "Don't create healthd sidecar for healthchecks",
-				Sources: cli.EnvVars("INCUS_COMPOSE_NO_HEALTHD"),
+				Name:        "no-healthd",
+				Usage:       "Don't create healthd sidecar for healthchecks",
+				Destination: &noHealthd,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_NO_HEALTHD"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-dns",
-				Usage:   "Don't stop/remove dns sidecar",
-				Sources: cli.EnvVars("INCUS_COMPOSE_NO_DNS", "INCUS_COMPOSE_DISABLE_DNS"),
+				Name:        "no-dns",
+				Usage:       "Don't stop/remove dns sidecar",
+				Destination: &noDNS,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_NO_DNS", "INCUS_COMPOSE_DISABLE_DNS"),
 			},
 			&cli.BoolFlag{
-				Name:    "external-healthd",
-				Usage:   "Use healthd but do not try to lookup it",
-				Sources: cli.EnvVars("INCUS_COMPOSE_EXTERNAL_HEALTHD"),
+				Name:        "external-healthd",
+				Usage:       "Use healthd but do not try to lookup it",
+				Destination: &externalHealthd,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_EXTERNAL_HEALTHD"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-networks",
-				Usage:   "Don't touch networks",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DOWN_NO_NETWORKS"),
+				Name:        "no-networks",
+				Usage:       "Don't touch networks",
+				Destination: &args.NoNetworks,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DOWN_NO_NETWORKS"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "scale",
-				Usage:   "Scale SERVICE to NUM instances (service=num)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_SCALE"),
+				Name:        "scale",
+				Usage:       "Scale SERVICE to NUM instances (service=num)",
+				Destination: &scales,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_SCALE"),
 			},
 			&cli.BoolFlag{
-				Name:    "remove-orphans",
-				Usage:   "Remove containers for services not defined in the Compose file",
-				Sources: cli.EnvVars("INCUS_COMPOSE_REMOVE_ORPHANS"),
+				Name:        "remove-orphans",
+				Usage:       "Remove containers for services not defined in the Compose file",
+				Destination: &args.RemoveOrphans,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_REMOVE_ORPHANS"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			scale, err := parseScale(cmd.StringSlice("scale"))
+			scale, err := parseScale(scales)
 			if err != nil {
 				return err
 			}
@@ -425,14 +448,14 @@ func newDownCommand() *cli.Command {
 				return err
 			}
 
-			p, err := project.New().Load(ctx, buildLoadOptions(ctx, cmd)...)
+			p, err := project.New().Load(ctx, buildLoadOptions(ctx, g)...)
 			if err != nil {
 				globalClient.LogError("Configuring the project", "error", err)
 				return errLogged.Wrap(err)
 			}
 
-			if cmd.Args().Len() > 0 {
-				for _, s := range cmd.Args().Slice() {
+			if len(args.Services) > 0 {
+				for _, s := range args.Services {
 					_, ok := p.Services[s]
 					if !ok {
 						err := client.ErrNotFound.WithKindName(client.KindInstance, s)
@@ -442,25 +465,25 @@ func newDownCommand() *cli.Command {
 				}
 			}
 
-			if cmd.Bool("project") && cmd.Args().Len() > 0 {
+			if args.Project && len(args.Services) > 0 {
 				return errors.New("--project removes the whole project and cannot be used with services; drop --project, or the services")
 			}
 
-			if cmd.Bool("external-healthd") {
+			if externalHealthd {
 				p.ClientConfig.Healthd.External = true
 			}
 
-			usesHealthd := !cmd.Bool("no-healthd")
+			usesHealthd := !noHealthd
 			if usesHealthd && !healthdInUseByProject(globalClient, p) {
 				usesHealthd = false
 			}
 
-			if !cmd.Bool("no-dns") && !p.ClientConfig.DNS.Disabled && globalClient.Restricted() {
+			if !noDNS && !p.ClientConfig.DNS.Disabled && globalClient.Restricted() {
 				globalClient.LogWarn(restrictedDNSWarning)
 				p.ClientConfig.DNS.Disabled = true
 			}
 
-			usesDNS := !cmd.Bool("no-dns")
+			usesDNS := !noDNS
 			if usesDNS && p.ClientConfig.DNS.Disabled {
 				usesDNS = false
 			}
@@ -482,7 +505,7 @@ func newDownCommand() *cli.Command {
 
 				globalClient.LogInfo("The project does not exist", "project", p.Name)
 
-				if !cmd.Bool("project") {
+				if !args.Project {
 					return nil
 				}
 
@@ -502,7 +525,7 @@ func newDownCommand() *cli.Command {
 
 			// When the pool is auto-detected, prefer the pool persisted at up so
 			// volumes created under a different --storage-pool are found.
-			if cmd.Root().String("storage-pool") == shared.StoragePoolDetect {
+			if g.StoragePool == shared.StoragePoolDetect {
 				projConfig, err := globalClient.ProjectConfig(p.Name)
 				if err == nil {
 					if pool := projConfig[storagePoolKey]; pool != "" {
@@ -516,23 +539,16 @@ func newDownCommand() *cli.Command {
 				return errLogged.Wrap(err)
 			}
 
-			return down(ctx, p, c, downArgs{
-				Project:       cmd.Bool("project"),
-				Volumes:       cmd.Bool("volumes"),
-				Images:        cmd.Bool("images") || cmd.String("rmi") == "local" || cmd.String("rmi") == "all",
-				Timeout:       cmd.Duration("timeout"),
-				NoDeps:        cmd.Bool("no-deps"),
-				NoNetworks:    cmd.Bool("no-networks"),
-				Services:      cmd.Args().Slice(),
-				Workers:       cmd.Root().Int("workers"),
-				Debug:         cmd.Root().Bool("debug"),
-				Scale:         scale,
-				Writer:        cmd.Root().ErrWriter,
-				Reverse:       true,
-				NoHealthd:     !usesHealthd,
-				NoDNS:         !usesDNS,
-				RemoveOrphans: cmd.Bool("remove-orphans"),
-			})
+			args.Images = images || rmi == "local" || rmi == "all"
+			args.Workers = g.Workers
+			args.Debug = g.Debug
+			args.Scale = scale
+			args.Writer = cmd.Root().ErrWriter
+			args.Reverse = true
+			args.NoHealthd = !usesHealthd
+			args.NoDNS = !usesDNS
+
+			return down(ctx, p, c, args)
 		},
 	}
 }

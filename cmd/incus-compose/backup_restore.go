@@ -49,38 +49,48 @@ func backupRestoreConfirm(w io.Writer, timestamp string, volumes []string) (bool
 	return answer == "y" || answer == "yes", nil
 }
 
-func newBackupRestoreCommand() *cli.Command {
+func newBackupRestoreCommand(g *globalFlags) *cli.Command {
+	var byName bool
+	var onlyVolumes []string
+	var dryRun bool
+	var yes bool
+	var pool string
+
 	return &cli.Command{
 		Name:          "restore",
 		Usage:         "Restore project volumes from a backup",
 		ArgsUsage:     "[TIMESTAMP|NAME] [SERVICE...]",
-		ShellComplete: completeServiceAfterFirst,
+		ShellComplete: completeServiceAfterFirst(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:  "name",
-				Usage: "Select backup by name instead of timestamp",
+				Name:        "name",
+				Usage:       "Select backup by name instead of timestamp",
+				Destination: &byName,
 			},
 			&cli.StringSliceFlag{
-				Name:    "volume",
-				Usage:   "Restore only this volume (repeatable)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_BACKUP_RESTORE_VOLUME"),
+				Name:        "volume",
+				Usage:       "Restore only this volume (repeatable)",
+				Destination: &onlyVolumes,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_BACKUP_RESTORE_VOLUME"),
 			},
 			&cli.BoolFlag{
-				Name:  "dry-run",
-				Usage: "Print what would be restored and stop",
+				Name:        "dry-run",
+				Usage:       "Print what would be restored and stop",
+				Destination: &dryRun,
 			},
 			&cli.BoolFlag{
-				Name:  "yes",
-				Usage: "Restore without asking; required without a terminal",
+				Name:        "yes",
+				Usage:       "Restore without asking; required without a terminal",
+				Destination: &yes,
 			},
-			backupPoolFlag(),
+			backupPoolFlag(&pool),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.Bool("name") && cmd.Args().First() == "" {
+			if byName && cmd.Args().First() == "" {
 				return errBackupNameRequired
 			}
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -92,7 +102,7 @@ func newBackupRestoreCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			backupConfig := resolveBackupConfig(cmd, p, c)
+			backupConfig := resolveBackupConfig(pool, p, c)
 
 			bc, err := backupClient(c)
 			if err != nil {
@@ -110,7 +120,7 @@ func newBackupRestoreCommand() *cli.Command {
 			var m backupManifest
 			var services []string
 
-			if cmd.Bool("name") {
+			if byName {
 				args := cmd.Args().Slice()
 				m, err = pickBackupManifestByName(manifests, args[0])
 				services = args[1:]
@@ -137,7 +147,7 @@ func newBackupRestoreCommand() *cli.Command {
 				IncludeKinds: []client.Kind{client.KindStorageVolume},
 			})
 
-			volumes := restorableVolumes(m, myResources, cmd.StringSlice("volume"))
+			volumes := restorableVolumes(m, myResources, onlyVolumes)
 			if len(volumes) == 0 {
 				c.LogWarn("No volumes to restore found")
 				return nil
@@ -148,7 +158,7 @@ func newBackupRestoreCommand() *cli.Command {
 				names = append(names, v.IncusName())
 			}
 
-			if cmd.Bool("dry-run") {
+			if dryRun {
 				_, err = fmt.Fprintf(cmd.Root().Writer, "Would restore %d volume(s) from %s: %s\n",
 					len(names), m.Timestamp, strings.Join(names, ", "))
 
@@ -168,7 +178,7 @@ func newBackupRestoreCommand() *cli.Command {
 				return errLogged.Wrap(errors.New("the services holding these volumes are running"))
 			}
 
-			if !cmd.Bool("yes") {
+			if !yes {
 				ok, err := backupRestoreConfirm(cmd.Root().Writer, m.Timestamp, names)
 				if err != nil {
 					c.LogError("Confirming", "error", err)
@@ -182,13 +192,13 @@ func newBackupRestoreCommand() *cli.Command {
 			}
 
 			var progress *progressRenderer
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress = newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor(ctx), "restore")
 				progress.Start(ctx, c)
 				defer progress.Stop(c)
 			}
 
-			stack := client.NewStack(c, client.StackWorkers(cmd.Root().Int("workers")))
+			stack := client.NewStack(c, client.StackWorkers(g.Workers))
 			for _, v := range volumes {
 				stack.Add(v)
 			}

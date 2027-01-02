@@ -73,8 +73,34 @@ func (e errExitCode) Error() string {
 	return "exit status " + strconv.Itoa(int(e))
 }
 
+// globalFlags holds the root command's flags, which every command can read.
+type globalFlags struct {
+	// RemoteFlag is the whole flag, as an explicit empty --remote overrules INCUS_REMOTE.
+	RemoteFlag        cli.StringFlag
+	Remote            string
+	ServerURL         string
+	ClientCertFile    string
+	ClientKeyFile     string
+	ServerFingerprint string
+	ANSI              string
+	Progress          string
+	EnvFiles          []string
+	Profiles          []string
+	ProjectDirectory  string
+	ProjectName       string
+	StoragePool       string
+	ImageCache        string
+	GlobalProject     string
+	Files             []string
+	OSEnv             bool
+	Debug             bool
+	Trace             bool
+	Workers           int
+	AllowRemoteMounts bool
+}
+
 // buildLoadOptions converts CLI flags to project.LoadOption slice.
-func buildLoadOptions(ctx context.Context, cmd *cli.Command) []project.LoadOption {
+func buildLoadOptions(ctx context.Context, g *globalFlags) []project.LoadOption {
 	// The project package stamps nothing unless its caller asks. On a project,
 	// HealthEnabledKey is what a hand-run healthd looks for.
 	loadOpts := []project.LoadOption{
@@ -85,12 +111,12 @@ func buildLoadOptions(ctx context.Context, cmd *cli.Command) []project.LoadOptio
 		}),
 	}
 
-	if name := cmd.Root().String("project-name"); name != "" {
-		loadOpts = append(loadOpts, project.LoadName(name))
+	if g.ProjectName != "" {
+		loadOpts = append(loadOpts, project.LoadName(g.ProjectName))
 	}
 
-	files := cmd.Root().StringSlice("file")
-	dir := cmd.Root().String("project-directory")
+	files := slices.Clone(g.Files)
+	dir := g.ProjectDirectory
 
 	composeFileNames := []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}
 
@@ -139,29 +165,19 @@ func buildLoadOptions(ctx context.Context, cmd *cli.Command) []project.LoadOptio
 		loadOpts = append(loadOpts, project.LoadWorkingDir(dir))
 	}
 
-	if envFiles := cmd.StringSlice("env-file"); len(envFiles) > 0 {
-		loadOpts = append(loadOpts, project.LoadEnvFiles(envFiles))
+	if len(g.EnvFiles) > 0 {
+		loadOpts = append(loadOpts, project.LoadEnvFiles(g.EnvFiles))
 	}
 
-	if profiles := cmd.StringSlice("profile"); len(profiles) > 0 {
-		loadOpts = append(loadOpts, project.LoadProfiles(profiles))
+	if len(g.Profiles) > 0 {
+		loadOpts = append(loadOpts, project.LoadProfiles(g.Profiles))
 	}
 
-	if cmd.Bool("os-env") {
+	if g.OSEnv {
 		loadOpts = append(loadOpts, project.LoadOsEnv())
 	}
 
-	driver := cmd.String("network-driver")
-	if driver != "" {
-		loadOpts = append(loadOpts, project.LoadNetworkDriver(driver))
-	}
-
-	uplink := cmd.String("network-uplink")
-	if uplink != "" {
-		loadOpts = append(loadOpts, project.LoadNetworkUplink(uplink))
-	}
-
-	remote := resolveRemoteName(cmd)
+	remote := resolveRemoteName(g)
 	if remote != "" {
 		loadOpts = append(loadOpts, project.LoadRemote(remote))
 	}
@@ -176,7 +192,7 @@ func buildLoadOptions(ctx context.Context, cmd *cli.Command) []project.LoadOptio
 				if logger != nil {
 					logger.WarnContext(ctx, "not used by incus-compose", "attribute", string(f.Path))
 				} else {
-					_, _ = fmt.Fprintf(cmd.ErrWriter, "Warning: %s: not used by incus-compose\n", f.Path)
+					_, _ = fmt.Fprintf(os.Stderr, "Warning: %s: not used by incus-compose\n", f.Path)
 				}
 			}
 		}))
@@ -289,104 +305,112 @@ func printRemotes(ctx context.Context, cmd *cli.Command) {
 
 // completeService prints the project's service names for a command whose
 // positional arguments are all services.
-func completeService(ctx context.Context, cmd *cli.Command) {
-	if completeFlagValue(ctx, cmd) {
-		return
+func completeService(g *globalFlags) cli.ShellCompleteFunc {
+	return func(ctx context.Context, cmd *cli.Command) {
+		if completeFlagValue(ctx, cmd) {
+			return
+		}
+
+		args := cmd.Args().Slice()
+
+		// A trailing word with a dash in front is asking for flags, not services.
+		if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+			cli.DefaultCompleteWithFlags(ctx, cmd)
+			return
+		}
+
+		printServices(cmd, serviceNames(ctx, g), args, "")
 	}
-
-	args := cmd.Args().Slice()
-
-	// A trailing word with a dash in front is asking for flags, not services.
-	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
-		cli.DefaultCompleteWithFlags(ctx, cmd)
-		return
-	}
-
-	printServices(cmd, serviceNames(ctx, cmd), args, "")
 }
 
 // completeServiceFirst prints the project's service names for a command
 // whose first argument is the service: exec, run, port and port-forward
 // follow it with words that are not.
-func completeServiceFirst(ctx context.Context, cmd *cli.Command) {
-	if completeFlagValue(ctx, cmd) {
-		return
+func completeServiceFirst(g *globalFlags) cli.ShellCompleteFunc {
+	return func(ctx context.Context, cmd *cli.Command) {
+		if completeFlagValue(ctx, cmd) {
+			return
+		}
+
+		args := cmd.Args().Slice()
+
+		// A trailing word with a dash in front is asking for flags, not services.
+		if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+			cli.DefaultCompleteWithFlags(ctx, cmd)
+			return
+		}
+
+		// The word being completed is the first argument exactly when nothing
+		// precedes it.
+		if len(args) > 0 {
+			return
+		}
+
+		printServices(cmd, serviceNames(ctx, g), args, "")
 	}
-
-	args := cmd.Args().Slice()
-
-	// A trailing word with a dash in front is asking for flags, not services.
-	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
-		cli.DefaultCompleteWithFlags(ctx, cmd)
-		return
-	}
-
-	// The word being completed is the first argument exactly when nothing
-	// precedes it.
-	if len(args) > 0 {
-		return
-	}
-
-	printServices(cmd, serviceNames(ctx, cmd), args, "")
 }
 
 // completeServiceAfterFirst prints the project's service names for a
 // command whose arguments are services past the first: `backup restore`
 // takes a timestamp and then services.
-func completeServiceAfterFirst(ctx context.Context, cmd *cli.Command) {
-	if completeFlagValue(ctx, cmd) {
-		return
+func completeServiceAfterFirst(g *globalFlags) cli.ShellCompleteFunc {
+	return func(ctx context.Context, cmd *cli.Command) {
+		if completeFlagValue(ctx, cmd) {
+			return
+		}
+
+		args := cmd.Args().Slice()
+
+		// A trailing word with a dash in front is asking for flags, not services.
+		if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+			cli.DefaultCompleteWithFlags(ctx, cmd)
+			return
+		}
+
+		if len(args) < 1 {
+			return
+		}
+
+		printServices(cmd, serviceNames(ctx, g), args[1:], "")
 	}
-
-	args := cmd.Args().Slice()
-
-	// A trailing word with a dash in front is asking for flags, not services.
-	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
-		cli.DefaultCompleteWithFlags(ctx, cmd)
-		return
-	}
-
-	if len(args) < 1 {
-		return
-	}
-
-	printServices(cmd, serviceNames(ctx, cmd), args[1:], "")
 }
 
 // completeServicePath prints "service:" for a path argument of cp: either
 // of the two may carry the service, never both.
-func completeServicePath(ctx context.Context, cmd *cli.Command) {
-	if completeFlagValue(ctx, cmd) {
-		return
+func completeServicePath(g *globalFlags) cli.ShellCompleteFunc {
+	return func(ctx context.Context, cmd *cli.Command) {
+		if completeFlagValue(ctx, cmd) {
+			return
+		}
+
+		args := cmd.Args().Slice()
+
+		// A trailing word with a dash in front is asking for flags, not services.
+		if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
+			cli.DefaultCompleteWithFlags(ctx, cmd)
+			return
+		}
+
+		if len(args) > 1 {
+			return
+		}
+
+		names := serviceNames(ctx, g)
+
+		// The second path is local once the first carries the service.
+		if len(args) == 1 && splitCopyPath(args[0], names).service != "" {
+			return
+		}
+
+		printServices(cmd, names, nil, ":")
 	}
-
-	args := cmd.Args().Slice()
-
-	// A trailing word with a dash in front is asking for flags, not services.
-	if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "-") {
-		cli.DefaultCompleteWithFlags(ctx, cmd)
-		return
-	}
-
-	if len(args) > 1 {
-		return
-	}
-
-	names := serviceNames(ctx, cmd)
-
-	// The second path is local once the first carries the service.
-	if len(args) == 1 && splitCopyPath(args[0], names).service != "" {
-		return
-	}
-
-	printServices(cmd, names, nil, ":")
 }
 
 // serviceNames loads the project and returns its service names in start
 // order, nothing when the project does not load: the shell then falls
 // back to its own default completion.
-func serviceNames(ctx context.Context, cmd *cli.Command) []string {
-	p, err := project.New().Load(ctx, buildLoadOptions(ctx, cmd)...)
+func serviceNames(ctx context.Context, g *globalFlags) []string {
+	p, err := project.New().Load(ctx, buildLoadOptions(ctx, g)...)
 	if err != nil {
 		return nil
 	}
@@ -411,12 +435,12 @@ func printServices(cmd *cli.Command, names []string, skip []string, suffix strin
 	}
 }
 
-func resolveRemoteName(cmd *cli.Command) string {
-	if cmd.Root().IsSet("remote") {
-		return cmd.Root().String("remote")
+func resolveRemoteName(g *globalFlags) string {
+	if g.RemoteFlag.IsSet() {
+		return g.Remote
 	}
 
-	if cmd.Root().String("server-url") != "" {
+	if g.ServerURL != "" {
 		return "manual"
 	}
 
@@ -433,13 +457,13 @@ func resolveRemoteName(cmd *cli.Command) string {
 	return "local"
 }
 
-func loadRemoteProject(ctx context.Context, cmd *cli.Command) (*project.Project, error) {
-	files := project.RemoteConfigFiles(resolveRemoteName(cmd))
+func loadRemoteProject(ctx context.Context, g *globalFlags) (*project.Project, error) {
+	files := project.RemoteConfigFiles(resolveRemoteName(g))
 	if len(files) == 0 {
 		return project.New(), nil
 	}
 
-	return project.New().Load(ctx, project.LoadFiles(files), project.LoadName(cmd.String("global-project")))
+	return project.New().Load(ctx, project.LoadFiles(files), project.LoadName(g.GlobalProject))
 }
 
 // initLogger builds a logger scoped to this single command invocation. It
@@ -626,33 +650,40 @@ func dialManualFiles(serverURL, clientCertFile, clientKeyFile, serverFingerprint
 }
 
 func newRootCommand() *cli.Command {
+	g := &globalFlags{}
+	g.RemoteFlag = cli.StringFlag{
+		Name:        "remote",
+		Usage:       "remote to connect to [$INCUS_REMOTE]",
+		Destination: &g.Remote,
+	}
+
 	commands := []*cli.Command{
-		newUpCommand(),
-		newDownCommand(),
-		newBuildCommand(),
-		newStartCommand(),
-		newStopCommand("stop", "Stop running services"),
-		newStopCommand("kill", "Force stop running services"),
-		newRestartCommand(),
-		newRunCommand(),
-		newPauseCommand(client.ActionPause),
-		newPauseCommand(client.ActionUnpause),
-		newBackupCommand(),
-		newListCommand(),
-		newLsCommand(),
-		newPsCommand(),
-		newPullCommand(),
-		newConfigCommand(),
-		newExecCommand(),
-		newCpCommand(),
-		newTopCommand(),
-		newEventsCommand(),
-		newPortCommand(),
-		newPortForwardCommand(),
-		newLogsCommand(),
-		newIncusCommand(),
-		newHealthdCommand(),
-		newDNSCommand(),
+		newUpCommand(g),
+		newDownCommand(g),
+		newBuildCommand(g),
+		newStartCommand(g),
+		newStopCommand(g, "stop", "Stop running services"),
+		newStopCommand(g, "kill", "Force stop running services"),
+		newRestartCommand(g),
+		newRunCommand(g),
+		newPauseCommand(g, client.ActionPause),
+		newPauseCommand(g, client.ActionUnpause),
+		newBackupCommand(g),
+		newListCommand(g),
+		newLsCommand(g),
+		newPsCommand(g),
+		newPullCommand(g),
+		newConfigCommand(g),
+		newExecCommand(g),
+		newCpCommand(g),
+		newTopCommand(g),
+		newEventsCommand(g),
+		newPortCommand(g),
+		newPortForwardCommand(g),
+		newLogsCommand(g),
+		newIncusCommand(g),
+		newHealthdCommand(g),
+		newDNSCommand(g),
 		newVersionCommand(),
 	}
 
@@ -667,41 +698,44 @@ func newRootCommand() *cli.Command {
 		ShellComplete:                   completeRoot,
 		ConfigureShellCompletionCommand: configureCompletionCommand,
 		Flags: []cli.Flag{
+			&g.RemoteFlag,
 			&cli.StringFlag{
-				Name:  "remote",
-				Usage: "remote to connect to [$INCUS_REMOTE]",
+				Name:        "server-url",
+				Usage:       "Incus server HTTPS URL",
+				Destination: &g.ServerURL,
+				Sources:     cli.EnvVars("INCUS_SERVER_URL"),
 			},
 			&cli.StringFlag{
-				Name:    "server-url",
-				Usage:   "Incus server HTTPS URL",
-				Sources: cli.EnvVars("INCUS_SERVER_URL"),
+				Name:        "client-cert-file",
+				Usage:       "Path to client certificate file",
+				Destination: &g.ClientCertFile,
+				Sources:     cli.EnvVars("INCUS_CLIENT_CERT_FILE"),
 			},
 			&cli.StringFlag{
-				Name:    "client-cert-file",
-				Usage:   "Path to client certificate file",
-				Sources: cli.EnvVars("INCUS_CLIENT_CERT_FILE"),
+				Name:        "client-key-file",
+				Usage:       "Path to client key file",
+				Destination: &g.ClientKeyFile,
+				Sources:     cli.EnvVars("INCUS_CLIENT_KEY_FILE"),
 			},
 			&cli.StringFlag{
-				Name:    "client-key-file",
-				Usage:   "Path to client key file",
-				Sources: cli.EnvVars("INCUS_CLIENT_KEY_FILE"),
+				Name:        "server-fingerprint",
+				Usage:       "Server certificate SHA-256 fingerprint",
+				Destination: &g.ServerFingerprint,
+				Sources:     cli.EnvVars("INCUS_SERVER_FINGERPRINT"),
 			},
 			&cli.StringFlag{
-				Name:    "server-fingerprint",
-				Usage:   "Server certificate SHA-256 fingerprint",
-				Sources: cli.EnvVars("INCUS_SERVER_FINGERPRINT"),
+				Name:        "ansi",
+				Usage:       `Control when to print ANSI control character ("never", "always", "auto")`,
+				Value:       "auto",
+				Destination: &g.ANSI,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_ANSI"),
 			},
 			&cli.StringFlag{
-				Name:    "ansi",
-				Usage:   `Control when to print ANSI control character ("never", "always", "auto")`,
-				Value:   "auto",
-				Sources: cli.EnvVars("INCUS_COMPOSE_ANSI"),
-			},
-			&cli.StringFlag{
-				Name:    "progress",
-				Usage:   `Set type of progress output ("auto", "tty", "plain", "json", "quiet")`,
-				Value:   "auto",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PROGRESS"),
+				Name:        "progress",
+				Usage:       `Set type of progress output ("auto", "tty", "plain", "json", "quiet")`,
+				Value:       "auto",
+				Destination: &g.Progress,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PROGRESS"),
 				Validator: func(v string) error {
 					switch strings.ToLower(v) {
 					case "", "auto", "tty", "plain", "json", "quiet":
@@ -712,77 +746,90 @@ func newRootCommand() *cli.Command {
 				},
 			},
 			&cli.StringSliceFlag{
-				Name:    "env-file",
-				Usage:   `Specify alternative environment files`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_ENV_FILE"),
+				Name:        "env-file",
+				Usage:       `Specify alternative environment files`,
+				Destination: &g.EnvFiles,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_ENV_FILE"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "profile",
-				Usage:   `Specify profiles to enable`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_PROFILES"),
+				Name:        "profile",
+				Usage:       `Specify profiles to enable`,
+				Destination: &g.Profiles,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PROFILES"),
 			},
 			&cli.StringFlag{
-				Name:    "project-directory",
-				Aliases: []string{"P"},
-				Usage:   `Specify an alternate working directory (default: the path of the, first specified, Compose file)`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_PROJECT_DIRECTORY"),
+				Name:        "project-directory",
+				Aliases:     []string{"P"},
+				Usage:       `Specify an alternate working directory (default: the path of the, first specified, Compose file)`,
+				Destination: &g.ProjectDirectory,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PROJECT_DIRECTORY"),
 			},
 			&cli.StringFlag{
-				Name:    "project-name",
-				Aliases: []string{"p"},
-				Usage:   `Project name`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_PROJECT_NAME"),
+				Name:        "project-name",
+				Aliases:     []string{"p"},
+				Usage:       `Project name`,
+				Destination: &g.ProjectName,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PROJECT_NAME"),
 			},
 			&cli.StringFlag{
-				Name:    "storage-pool",
-				Usage:   `Default storage pool to use, '` + shared.StoragePoolDetect + `' will auto detect the name`,
-				Value:   shared.StoragePoolDetect,
-				Sources: cli.EnvVars("INCUS_COMPOSE_STORAGE_POOL"),
+				Name:        "storage-pool",
+				Usage:       `Default storage pool to use, '` + shared.StoragePoolDetect + `' will auto detect the name`,
+				Value:       shared.StoragePoolDetect,
+				Destination: &g.StoragePool,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_STORAGE_POOL"),
 			},
 			&cli.StringFlag{
-				Name:    "image-cache",
-				Usage:   `Image cache project to use, set empty to disable`,
-				Value:   client.DefaultCacheProject,
-				Sources: cli.EnvVars("INCUS_COMPOSE_IMAGE_CACHE"),
+				Name:        "image-cache",
+				Usage:       `Image cache project to use, set empty to disable`,
+				Value:       client.DefaultCacheProject,
+				Destination: &g.ImageCache,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_IMAGE_CACHE"),
 			},
 			&cli.StringFlag{
-				Name:    "global-project",
-				Usage:   `Project holding the locks, the tools volume and the shared sidecars; one per tenant keeps them apart`,
-				Value:   defaultGlobalProject,
-				Sources: cli.EnvVars("INCUS_COMPOSE_GLOBAL_PROJECT"),
+				Name:        "global-project",
+				Usage:       `Project holding the locks, the tools volume and the shared sidecars; one per tenant keeps them apart`,
+				Value:       defaultGlobalProject,
+				Destination: &g.GlobalProject,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_GLOBAL_PROJECT"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "file",
-				Aliases: []string{"f"},
-				Usage:   `Compose configuration files`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_FILE"),
+				Name:        "file",
+				Aliases:     []string{"f"},
+				Usage:       `Compose configuration files`,
+				Destination: &g.Files,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_FILE"),
 			},
 			&cli.BoolFlag{
-				Name:    "os-env",
-				Sources: cli.EnvVars("INCUS_COMPOSE_OS_ENV"),
-				Aliases: []string{"E"},
-				Usage:   `Include OS environment variables for interpolation`,
+				Name:        "os-env",
+				Destination: &g.OSEnv,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_OS_ENV"),
+				Aliases:     []string{"E"},
+				Usage:       `Include OS environment variables for interpolation`,
 			},
 			&cli.BoolFlag{
-				Name:    "debug",
-				Usage:   `Enable debug logging`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DEBUG"),
+				Name:        "debug",
+				Usage:       `Enable debug logging`,
+				Destination: &g.Debug,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DEBUG"),
 			},
 			&cli.BoolFlag{
-				Name:    "trace",
-				Usage:   `Enable per-event logging, which implies --debug`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_TRACE"),
+				Name:        "trace",
+				Usage:       `Enable per-event logging, which implies --debug`,
+				Destination: &g.Trace,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_TRACE"),
 			},
 			&cli.IntFlag{
-				Name:    "workers",
-				Usage:   `Number of concurrent workers`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_WORKERS"),
-				Value:   4,
+				Name:        "workers",
+				Usage:       `Number of concurrent workers`,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_WORKERS"),
+				Value:       4,
+				Destination: &g.Workers,
 			},
 			&cli.BoolFlag{
-				Name:    "allow-remote-mounts",
-				Usage:   `Allow pass-through bind mounts on a remote Incus server`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_ALLOW_REMOTE_MOUNTS"),
+				Name:        "allow-remote-mounts",
+				Usage:       `Allow pass-through bind mounts on a remote Incus server`,
+				Destination: &g.AllowRemoteMounts,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_ALLOW_REMOTE_MOUNTS"),
 			},
 		},
 		Commands: commands,
@@ -800,7 +847,7 @@ func newRootCommand() *cli.Command {
 			if _, ok := os.LookupEnv("NO_COLOR"); ok {
 				noColor = true
 			} else {
-				switch strings.ToLower(cmd.String("ansi")) {
+				switch strings.ToLower(g.ANSI) {
 				case "always":
 					noColor = false
 				case "auto":
@@ -820,7 +867,7 @@ func newRootCommand() *cli.Command {
 			logWriter := client.NewSwapWriter(cmd.ErrWriter)
 			// --trace has no level of its own here yet; it turns on debug and
 			// reaches ic-healthd, which does have one.
-			logger := initLogger(cmd.Bool("debug") || cmd.Bool("trace"), noColor, logWriter)
+			logger := initLogger(g.Debug || g.Trace, noColor, logWriter)
 
 			logger.Debug("incus-compose", "version", version.Current())
 			shared.LogRuntime(logger)
@@ -840,18 +887,17 @@ func newRootCommand() *cli.Command {
 			var conn *iclient.Connection
 			var err error
 
-			serverURL := cmd.String("server-url")
-			if cmd.IsSet("remote") {
-				conn, err = dialRemote("", cmd.String("remote"))
+			if g.RemoteFlag.IsSet() {
+				conn, err = dialRemote("", g.Remote)
 				if err != nil {
 					return ctx, err
 				}
-			} else if serverURL != "" {
+			} else if g.ServerURL != "" {
 				conn, err = dialManualFiles(
-					serverURL,
-					cmd.String("client-cert-file"),
-					cmd.String("client-key-file"),
-					cmd.String("server-fingerprint"),
+					g.ServerURL,
+					g.ClientCertFile,
+					g.ClientKeyFile,
+					g.ServerFingerprint,
 				)
 				if err != nil {
 					return ctx, err
@@ -863,13 +909,13 @@ func newRootCommand() *cli.Command {
 				}
 			}
 
-			// cacheProject := cmd.String("image-cache")
+			// cacheProject := g.ImageCache
 			// if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			// 	cacheProject = ""
 			// }
 
 			opts := []client.ClientOption{
-				client.ClientGlobalProject(cmd.String("global-project")),
+				client.ClientGlobalProject(g.GlobalProject),
 				client.ClientGlobalNetwork(defaultGlobalNetwork),
 				client.ClientLocksVolume(locksVolume),
 				client.ClientToolsVolume(toolsVolume),
@@ -880,15 +926,15 @@ func newRootCommand() *cli.Command {
 				client.ClientStdout(cmd.Writer),
 				client.ClientStderrWriter(logWriter),
 				client.ClientProvideConnection(conn),
-				client.ClientCacheProject(cmd.String("image-cache")),
-				client.ClientDefaultStoragePool(cmd.String("storage-pool")),
-				client.ClientAllowRemoteMounts(cmd.Bool("allow-remote-mounts")),
+				client.ClientCacheProject(g.ImageCache),
+				client.ClientDefaultStoragePool(g.StoragePool),
+				client.ClientAllowRemoteMounts(g.AllowRemoteMounts),
 			}
 
 			c := client.New(ctx, opts...)
 			ctx = context.WithValue(ctx, clientKey{}, c)
 			ctx = context.WithValue(ctx, noColorKey{}, noColor)
-			ctx = context.WithValue(ctx, progressModeKey{}, strings.ToLower(cmd.String("progress")))
+			ctx = context.WithValue(ctx, progressModeKey{}, strings.ToLower(g.Progress))
 			return ctx, nil
 		},
 		After: func(ctx context.Context, cmd *cli.Command) error {

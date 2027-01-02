@@ -12,16 +12,21 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newDNSStatusCommand() *cli.Command {
+func newDNSStatusCommand(g *globalFlags) *cli.Command {
+	var format string
+	var port int
+	var metrics bool
+
 	return &cli.Command{
 		Name:  "status",
 		Usage: "Prints the status of ic-dns",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:    "format",
-				Usage:   "Format the output. Values: [text | json]",
-				Value:   "text",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_STATUS_FORMAT"),
+				Name:        "format",
+				Usage:       "Format the output. Values: [text | json]",
+				Value:       "text",
+				Destination: &format,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_STATUS_FORMAT"),
 				Action: func(ctx context.Context, cmd *cli.Command, v string) error {
 					if !slices.Contains([]string{"text", "json"}, v) {
 						return fmt.Errorf("invalid format: %s (must be text or json)", v)
@@ -30,15 +35,17 @@ func newDNSStatusCommand() *cli.Command {
 				},
 			},
 			&cli.IntFlag{
-				Name:    "port",
-				Usage:   "HTTP port to query",
-				Value:   9153,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_HTTP_PORT"),
+				Name:        "port",
+				Usage:       "HTTP port to query",
+				Value:       9153,
+				Destination: &port,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_HTTP_PORT"),
 			},
 			&cli.BoolFlag{
-				Name:    "metrics",
-				Usage:   "Include Prometheus metrics in output",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_STATUS_METRICS"),
+				Name:        "metrics",
+				Usage:       "Include Prometheus metrics in output",
+				Destination: &metrics,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_STATUS_METRICS"),
 			},
 		},
 		Before: readOnly,
@@ -53,7 +60,7 @@ func newDNSStatusCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveDNSTarget(ctx, cmd, globalClient)
+			target, done, err := resolveDNSTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding dns", "error", err)
 				return errLogged.Wrap(err)
@@ -79,10 +86,10 @@ func newDNSStatusCommand() *cli.Command {
 				if token == "" {
 					token = os.Getenv("DNS_HTTP_TOKEN")
 				}
-				status, metricsBody = fetchSidecarStatus(ctx, target.instance.IncusName(), target.client.IncusProject(), cmd.Int("port"), cmd.Bool("metrics"), token)
+				status, metricsBody = fetchSidecarStatus(ctx, target.instance.IncusName(), target.client.IncusProject(), port, metrics, token)
 			}
 
-			return renderSidecarStatus(cmd.Root().Writer, cmd.String("format"), status, ipv4, ipv6, metricsBody)
+			return renderSidecarStatus(cmd.Root().Writer, format, status, ipv4, ipv6, metricsBody)
 		},
 	}
 }

@@ -139,11 +139,11 @@ func TestCommandsRejectBadScale(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "up", cmd: newUpCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
-		{name: "down", cmd: newDownCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
-		{name: "start", cmd: newStartCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
-		{name: "stop", cmd: newStopCommand("stop", ""), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
-		{name: "restart", cmd: newRestartCommand(), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "up", cmd: newUpCommand(&globalFlags{}), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "down", cmd: newDownCommand(&globalFlags{}), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "start", cmd: newStartCommand(&globalFlags{}), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "stop", cmd: newStopCommand(&globalFlags{}, "stop", ""), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
+		{name: "restart", cmd: newRestartCommand(&globalFlags{}), args: []string{"--scale", "web=-1"}, want: `invalid scale "web=-1"`},
 	}
 
 	for _, tt := range tests {
@@ -159,7 +159,7 @@ func TestCommandsRejectBadScale(t *testing.T) {
 func TestEmptyScaleVariableIsNoScale(t *testing.T) {
 	t.Setenv("INCUS_COMPOSE_SCALE", "")
 
-	err := newUpCommand().Run(t.Context(), []string{"up"})
+	err := newUpCommand(&globalFlags{}).Run(t.Context(), []string{"up"})
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "invalid scale")
 }
@@ -216,7 +216,7 @@ func TestImageChanged(t *testing.T) {
 func TestUpCommand_NetworkDriverFlag(t *testing.T) {
 	t.Parallel()
 
-	cmd := newUpCommand()
+	cmd := newUpCommand(&globalFlags{})
 	var netDriverFlag *cli.StringFlag
 	for _, f := range cmd.Flags {
 		sf, ok := f.(*cli.StringFlag)
@@ -242,7 +242,7 @@ func TestUpCommand_NetworkDriverFlag(t *testing.T) {
 func TestUpCommand_NetworkUplinkFlag(t *testing.T) {
 	t.Parallel()
 
-	cmd := newUpCommand()
+	cmd := newUpCommand(&globalFlags{})
 	var netUplinkFlag *cli.StringFlag
 	for _, f := range cmd.Flags {
 		sf, ok := f.(*cli.StringFlag)
@@ -256,13 +256,13 @@ func TestUpCommand_NetworkUplinkFlag(t *testing.T) {
 	assert.Equal(t, []string{"INCUS_COMPOSE_NETWORK_UPLINK"}, netUplinkFlag.Sources.EnvKeys())
 }
 
-func TestBuildLoadOptions_NetworkOptions(t *testing.T) {
+func TestNetworkLoadOptions(t *testing.T) {
 	t.Parallel()
 
-	cmd := newUpCommand()
+	cmd := newUpCommand(&globalFlags{})
 	var capturedOpts []project.LoadOption
-	cmd.Action = func(ctx context.Context, c *cli.Command) error {
-		capturedOpts = buildLoadOptions(ctx, c)
+	cmd.Action = func(_ context.Context, c *cli.Command) error {
+		capturedOpts = networkLoadOptions(c.String("network-driver"), c.String("network-uplink"))
 		return nil
 	}
 

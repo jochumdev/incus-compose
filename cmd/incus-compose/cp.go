@@ -39,35 +39,44 @@ func instancePath(instance string, path string) string {
 }
 
 // newCpCommand implements `incus-compose cp` similar to `docker compose cp`.
-func newCpCommand() *cli.Command {
+func newCpCommand(g *globalFlags) *cli.Command {
+	var index int
+	var archive bool
+	var followLink bool
+	var dryRun bool
+
 	return &cli.Command{
 		Name:          "cp",
 		Usage:         "Copy files between a service's instance and the local filesystem",
 		Category:      "compose",
 		ArgsUsage:     "SERVICE:SRC_PATH DEST_PATH|- | SRC_PATH|- SERVICE:DEST_PATH",
-		ShellComplete: completeServicePath,
+		ShellComplete: completeServicePath(g),
 		Flags: []cli.Flag{
 			&cli.IntFlag{
-				Name:    "index",
-				Usage:   "Index of the container if service has multiple replicas",
-				Value:   0,
-				Sources: cli.EnvVars("INCUS_COMPOSE_CP_INDEX"),
+				Name:        "index",
+				Usage:       "Index of the container if service has multiple replicas",
+				Value:       0,
+				Destination: &index,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_CP_INDEX"),
 			},
 			&cli.BoolFlag{
-				Name:    "archive",
-				Aliases: []string{"a"},
-				Usage:   "Archive mode: keep the source's uid/gid instead of the instance's",
-				Sources: cli.EnvVars("INCUS_COMPOSE_CP_ARCHIVE"),
+				Name:        "archive",
+				Aliases:     []string{"a"},
+				Usage:       "Archive mode: keep the source's uid/gid instead of the instance's",
+				Destination: &archive,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_CP_ARCHIVE"),
 			},
 			&cli.BoolFlag{
-				Name:    "follow-link",
-				Aliases: []string{"L"},
-				Usage:   "Always follow symbolic links in SRC_PATH",
-				Sources: cli.EnvVars("INCUS_COMPOSE_CP_FOLLOW_LINK"),
+				Name:        "follow-link",
+				Aliases:     []string{"L"},
+				Usage:       "Always follow symbolic links in SRC_PATH",
+				Destination: &followLink,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_CP_FOLLOW_LINK"),
 			},
 			&cli.BoolFlag{
-				Name:  "dry-run",
-				Usage: "Print the incus command instead of running it",
+				Name:        "dry-run",
+				Usage:       "Print the incus command instead of running it",
+				Destination: &dryRun,
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -76,7 +85,7 @@ func newCpCommand() *cli.Command {
 				return fmt.Errorf("usage: %s SERVICE:SRC_PATH DEST_PATH | %s SRC_PATH SERVICE:DEST_PATH", cmd.Name, cmd.Name)
 			}
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -107,7 +116,7 @@ func newCpCommand() *cli.Command {
 				service = dst.service
 			}
 
-			inst, err := serviceInstance(ctx, c, p, service, cmd.Int("index"))
+			inst, err := serviceInstance(ctx, c, p, service, index)
 			if err != nil {
 				return err
 			}
@@ -115,7 +124,7 @@ func newCpCommand() *cli.Command {
 			// Recursive throughout: a directory needs it, a plain file does
 			// not mind, and it is what leaves a symlink a symlink as docker does.
 			iArgs := []string{"file", "", "--recursive"}
-			if cmd.Bool("follow-link") {
+			if followLink {
 				iArgs = append(iArgs, "--dereference")
 			}
 
@@ -127,7 +136,7 @@ func newCpCommand() *cli.Command {
 
 				// As with configs and secrets, a file lands owned by the
 				// instance's user rather than root; --archive keeps the source's.
-				if !cmd.Bool("archive") {
+				if !archive {
 					iArgs = append(iArgs,
 						"--uid", strconv.FormatUint(inst.State().UID, 10),
 						"--gid", strconv.FormatUint(inst.State().GID, 10))
@@ -136,7 +145,7 @@ func newCpCommand() *cli.Command {
 				iArgs = append(iArgs, src.path, instancePath(inst.IncusName(), dst.path))
 			}
 
-			if cmd.Bool("dry-run") {
+			if dryRun {
 				execPath, err := exec.LookPath("incus")
 				if err != nil {
 					return errors.New("'incus' not found in PATH")
@@ -146,7 +155,7 @@ func newCpCommand() *cli.Command {
 				return err
 			}
 
-			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(cmd), []string{"INCUS_PROJECT=" + c.IncusProject()}, iArgs...)
+			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(g.Remote), []string{"INCUS_PROJECT=" + c.IncusProject()}, iArgs...)
 		},
 	}
 }

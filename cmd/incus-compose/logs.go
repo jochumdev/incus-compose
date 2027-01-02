@@ -359,29 +359,36 @@ func logs(ctx context.Context, c *client.Client, args logsArgs) error {
 	return nil
 }
 
-func newLogsCommand() *cli.Command {
+func newLogsCommand(g *globalFlags) *cli.Command {
+	var follow bool
+	var services []string
+
 	return &cli.Command{
-		Name:          "logs",
-		Usage:         "View output from containers",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "logs",
+		Usage:     "View output from containers",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "follow",
-				Aliases: []string{"f"},
-				Usage:   "Follow log output",
-				Sources: cli.EnvVars("INCUS_COMPOSE_LOGS_FOLLOW"),
+				Name:        "follow",
+				Aliases:     []string{"f"},
+				Usage:       "Follow log output",
+				Destination: &follow,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_LOGS_FOLLOW"),
 			},
 		},
 		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
 
-			for _, s := range cmd.Args().Slice() {
+			for _, s := range services {
 				_, ok := p.Services[s]
 				if !ok {
 					err := client.ErrNotFound.WithKindName(client.KindInstance, s)
@@ -398,8 +405,8 @@ func newLogsCommand() *cli.Command {
 			defer func() { _ = c.Done() }()
 
 			return logs(ctx, c, logsArgs{
-				Instances: projectInstances(ctx, c, p, cmd.Args().Slice()...),
-				Follow:    cmd.Bool("follow"),
+				Instances: projectInstances(ctx, c, p, services...),
+				Follow:    follow,
 				Writer:    cmd.Root().Writer,
 			})
 		},

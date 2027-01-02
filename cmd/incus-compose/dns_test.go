@@ -375,7 +375,7 @@ func TestResolveDNSScopePrecedence(t *testing.T) {
 func TestUpCommandDNSFlags(t *testing.T) {
 	t.Parallel()
 
-	cmd := newUpCommand()
+	cmd := newUpCommand(&globalFlags{})
 	require.NotNil(t, cmd)
 
 	var hasNoDNS bool
@@ -393,7 +393,7 @@ func TestUpCommandDNSFlags(t *testing.T) {
 func TestDownCommandDNSFlags(t *testing.T) {
 	t.Parallel()
 
-	cmd := newDownCommand()
+	cmd := newDownCommand(&globalFlags{})
 	require.NotNil(t, cmd)
 
 	var hasNoDNS bool

@@ -74,7 +74,7 @@ func TestDNSIPAddresses_Empty(t *testing.T) {
 func TestDNSStatusCommand_Flags(t *testing.T) {
 	t.Parallel()
 
-	cmd := newDNSStatusCommand()
+	cmd := newDNSStatusCommand(&globalFlags{})
 	assert.Equal(t, "status", cmd.Name)
 	assert.NotEmpty(t, cmd.Flags)
 

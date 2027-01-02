@@ -401,7 +401,7 @@ func TestLsCommandFlags(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cmd := newLsCommand()
+			cmd := newLsCommand(&globalFlags{})
 			err := cmd.Run(t.Context(), tt.args)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)

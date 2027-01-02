@@ -45,27 +45,34 @@ func dnsDownConfirm(w io.Writer, others []string) (bool, error) {
 	return answer == "y" || answer == "yes", nil
 }
 
-func newDNSDownCommand() *cli.Command {
+func newDNSDownCommand(g *globalFlags) *cli.Command {
+	var force bool
+	var timeout time.Duration
+	var volumes bool
+
 	return &cli.Command{
 		Name:  "down",
 		Usage: "Stop and remove the ic-dns sidecar",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "force",
-				Usage:   "Stop the shared ic-dns without asking, even when other projects rely on it",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_DOWN_FORCE"),
+				Name:        "force",
+				Usage:       "Stop the shared ic-dns without asking, even when other projects rely on it",
+				Destination: &force,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_DOWN_FORCE"),
 			},
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for stopping",
-				Value:   10 * time.Second,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for stopping",
+				Value:       10 * time.Second,
+				Destination: &timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_TIMEOUT"),
 			},
 			&cli.BoolFlag{
-				Name:    "volumes",
-				Aliases: []string{"v"},
-				Usage:   "Remove the persistent data volume",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_DOWN_VOLUMES"),
+				Name:        "volumes",
+				Aliases:     []string{"v"},
+				Usage:       "Remove the persistent data volume",
+				Destination: &volumes,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_DOWN_VOLUMES"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -80,7 +87,7 @@ func newDNSDownCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveDNSTarget(ctx, cmd, globalClient)
+			target, done, err := resolveDNSTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding dns", "error", err)
 				return errLogged.Wrap(err)
@@ -90,7 +97,7 @@ func newDNSDownCommand() *cli.Command {
 			c := target.client
 			global := target.client.IncusProject() == globalClient.GlobalProject()
 
-			if global && !cmd.Bool("force") {
+			if global && !force {
 				others, err := globalClient.ProjectsWithConfig(shared.DNSScopeKey, shared.DNSScopeGlobal)
 				if err != nil {
 					c.LogError("Listing the projects the shared dns serves", "error", err)
@@ -125,14 +132,14 @@ func newDNSDownCommand() *cli.Command {
 			// Replicas of a service share one volume, so all but the last delete says this.
 			c.IgnoreError(client.ActionDelete, client.ErrVolumeInUse)
 
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress := newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor, "dns down")
 				progress.Start(ctx, c)
 				defer progress.Stop(c)
 			}
 
-			keepVolume := !cmd.Bool("volumes")
-			err = dnsTeardown(ctx, c, global, cmd.Duration("timeout"), keepVolume)
+			keepVolume := !volumes
+			err = dnsTeardown(ctx, c, global, timeout, keepVolume)
 			if err != nil {
 				c.LogError("Removing dns", "error", err)
 				return errLogged.Wrap(err)

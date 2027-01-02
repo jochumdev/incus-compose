@@ -20,111 +20,172 @@ import (
 	"github.com/lxc/incus-compose/shared"
 )
 
-func newUpCommand() *cli.Command {
+// networkLoadOptions converts up's network flags, where empty leaves the compose file's value.
+func networkLoadOptions(driver, uplink string) []project.LoadOption {
+	loadOpts := []project.LoadOption{}
+
+	if driver != "" {
+		loadOpts = append(loadOpts, project.LoadNetworkDriver(driver))
+	}
+
+	if uplink != "" {
+		loadOpts = append(loadOpts, project.LoadNetworkUplink(uplink))
+	}
+
+	return loadOpts
+}
+
+func newUpCommand(g *globalFlags) *cli.Command {
+	var recreate bool
+	var noStart bool
+	var timeout time.Duration
+	var dependencyTimeout time.Duration
+	var scales []string
+	var pullPolicy string
+	var build bool
+	var builder string
+	var noBuild bool
+	var noDeps bool
+	var detach bool
+	var noHealthd bool
+	var externalHealthd bool
+	var healthdBinary string
+	var healthdIncus string
+	var healthdNetwork string
+	var healthdScope string
+	var noDNS bool
+	var networkDriver string
+	var networkUplink string
+	var allowLocalStorage bool
+	var removeOrphans bool
+	var services []string
+
 	return &cli.Command{
-		Name:          "up",
-		Usage:         "Create and start containers",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "up",
+		Usage:     "Create and start containers",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:  "recreate",
-				Usage: "Recreate containers by deleting them first",
+				Name:        "recreate",
+				Usage:       "Recreate containers by deleting them first",
+				Destination: &recreate,
 			},
 			&cli.BoolFlag{
-				Name:    "no-start",
-				Usage:   "Don't start containers after creating (implies --detach)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_NO_START"),
+				Name:        "no-start",
+				Usage:       "Don't start containers after creating (implies --detach)",
+				Destination: &noStart,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_NO_START"),
 			},
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for stopping/starting a service",
-				Value:   2 * time.Minute,
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for stopping/starting a service",
+				Value:       2 * time.Minute,
+				Destination: &timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_TIMEOUT"),
 			},
 			&cli.DurationFlag{
-				Name:    "dependency-timeout",
-				Usage:   "Max time to wait for service_healthy depends_on (0 = no limit)",
-				Value:   5 * time.Minute,
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_DEPENDENCY_TIMEOUT"),
+				Name:        "dependency-timeout",
+				Usage:       "Max time to wait for service_healthy depends_on (0 = no limit)",
+				Value:       5 * time.Minute,
+				Destination: &dependencyTimeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_DEPENDENCY_TIMEOUT"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "scale",
-				Usage:   "Scale SERVICE to NUM instances (service=num)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_SCALE"),
+				Name:        "scale",
+				Usage:       "Scale SERVICE to NUM instances (service=num)",
+				Destination: &scales,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_SCALE"),
 			},
 			&cli.StringFlag{
-				Name:    "pull",
-				Usage:   `Pull image before running ("always"|"missing"|"never"|"policy")`,
-				Value:   "policy",
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_PULL"),
+				Name:        "pull",
+				Usage:       `Pull image before running ("always"|"missing"|"never"|"policy")`,
+				Value:       "policy",
+				Destination: &pullPolicy,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_PULL"),
 			},
 			&cli.BoolFlag{
-				Name:    "build",
-				Usage:   "Build images before starting containers",
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_BUILD"),
+				Name:        "build",
+				Usage:       "Build images before starting containers",
+				Destination: &build,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_BUILD"),
 			},
 			&cli.StringFlag{
-				Name:    "builder",
-				Usage:   "Preferred builder, binary name or absolute path. Empty for auto-detect.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_BUILDER"),
+				Name:        "builder",
+				Usage:       "Preferred builder, binary name or absolute path. Empty for auto-detect.",
+				Destination: &builder,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_BUILDER"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-build",
-				Usage:   "Do not build images even if missing",
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_NO_BUILD"),
+				Name:        "no-build",
+				Usage:       "Do not build images even if missing",
+				Destination: &noBuild,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_NO_BUILD"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-deps",
-				Usage:   "Don't start linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_NO_DEPS"),
+				Name:        "no-deps",
+				Usage:       "Don't start linked services",
+				Destination: &noDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_NO_DEPS"),
 			},
 			&cli.BoolFlag{
-				Name:    "detach",
-				Aliases: []string{"d"},
-				Usage:   "Detached mode: run containers in the background",
-				Sources: cli.EnvVars("INCUS_COMPOSE_UP_DETACH"),
+				Name:        "detach",
+				Aliases:     []string{"d"},
+				Usage:       "Detached mode: run containers in the background",
+				Destination: &detach,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_UP_DETACH"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-healthd",
-				Usage:   "Don't create healthd sidecar for healthchecks",
-				Sources: cli.EnvVars("INCUS_COMPOSE_NO_HEALTHD"),
+				Name:        "no-healthd",
+				Usage:       "Don't create healthd sidecar for healthchecks",
+				Destination: &noHealthd,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_NO_HEALTHD"),
 			},
 			&cli.BoolFlag{
-				Name:    "external-healthd",
-				Usage:   "Use healthd but do not try to create or lookup it",
-				Sources: cli.EnvVars("INCUS_COMPOSE_EXTERNAL_HEALTHD"),
+				Name:        "external-healthd",
+				Usage:       "Use healthd but do not try to create or lookup it",
+				Destination: &externalHealthd,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_EXTERNAL_HEALTHD"),
 			},
 			&cli.StringFlag{
-				Name:    "healthd-binary",
-				Usage:   "Path to local ic-healthd binary (uses images:alpine/edge instead of OCI image)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_BINARY"),
+				Name:        "healthd-binary",
+				Usage:       "Path to local ic-healthd binary (uses images:alpine/edge instead of OCI image)",
+				Destination: &healthdBinary,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_BINARY"),
 			},
 			&cli.StringFlag{
-				Name:    "healthd-incus",
-				Usage:   `Connection URL of the incus to connect to from inside the sidecar. Empty = detect the ip from the bridge we are connected too`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_INCUS"),
+				Name:        "healthd-incus",
+				Usage:       `Connection URL of the incus to connect to from inside the sidecar. Empty = detect the ip from the bridge we are connected too`,
+				Destination: &healthdIncus,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_INCUS"),
 			},
 			&cli.StringFlag{
-				Name:    "healthd-network",
-				Usage:   "Incus bridge for healthd to use (default: the network of the project it runs in)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_NETWORK"),
+				Name:        "healthd-network",
+				Usage:       "Incus bridge for healthd to use (default: the network of the project it runs in)",
+				Destination: &healthdNetwork,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_NETWORK"),
 			},
 			&cli.StringFlag{
-				Name:    "healthd-scope",
-				Usage:   "Which healthd watches this project: `global` (shared, in its own project) or `project` (a sidecar of its own); loses to a scope the project already carries",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_SCOPE"),
+				Name:        "healthd-scope",
+				Usage:       "Which healthd watches this project: `global` (shared, in its own project) or `project` (a sidecar of its own); loses to a scope the project already carries",
+				Destination: &healthdScope,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_SCOPE"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-dns",
-				Usage:   "Don't start or configure DNS for the project",
-				Sources: cli.EnvVars("INCUS_COMPOSE_NO_DNS", "INCUS_COMPOSE_DISABLE_DNS"),
+				Name:        "no-dns",
+				Usage:       "Don't start or configure DNS for the project",
+				Destination: &noDNS,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_NO_DNS", "INCUS_COMPOSE_DISABLE_DNS"),
 			},
 			&cli.StringFlag{
-				Name:    "network-driver",
-				Usage:   `Network driver to use: "auto" (default), "ovn", or "bridge"`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_NETWORK_DRIVER"),
+				Name:        "network-driver",
+				Usage:       `Network driver to use: "auto" (default), "ovn", or "bridge"`,
+				Destination: &networkDriver,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_NETWORK_DRIVER"),
 				Validator: func(v string) error {
 					if v == "" {
 						return nil
@@ -138,23 +199,26 @@ func newUpCommand() *cli.Command {
 				},
 			},
 			&cli.StringFlag{
-				Name:    "network-uplink",
-				Usage:   `Uplink network for OVN networks (e.g. "incusbr0")`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_NETWORK_UPLINK"),
+				Name:        "network-uplink",
+				Usage:       `Uplink network for OVN networks (e.g. "incusbr0")`,
+				Destination: &networkUplink,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_NETWORK_UPLINK"),
 			},
 			&cli.BoolFlag{
-				Name:    "allow-local-storage",
-				Usage:   `Allow multi-replica deployments on a cluster even when the storage pool is not shared`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_ALLOW_LOCAL_STORAGE"),
+				Name:        "allow-local-storage",
+				Usage:       `Allow multi-replica deployments on a cluster even when the storage pool is not shared`,
+				Destination: &allowLocalStorage,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_ALLOW_LOCAL_STORAGE"),
 			},
 			&cli.BoolFlag{
-				Name:    "remove-orphans",
-				Usage:   "Remove containers for services not defined in the Compose file",
-				Sources: cli.EnvVars("INCUS_COMPOSE_REMOVE_ORPHANS"),
+				Name:        "remove-orphans",
+				Usage:       "Remove containers for services not defined in the Compose file",
+				Destination: &removeOrphans,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_REMOVE_ORPHANS"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			scale, err := parseScale(cmd.StringSlice("scale"))
+			scale, err := parseScale(scales)
 			if err != nil {
 				return err
 			}
@@ -169,13 +233,14 @@ func newUpCommand() *cli.Command {
 				return err
 			}
 
-			p, err := project.New().Load(ctx, buildLoadOptions(ctx, cmd)...)
+			loadOpts := append(buildLoadOptions(ctx, g), networkLoadOptions(networkDriver, networkUplink)...)
+			p, err := project.New().Load(ctx, loadOpts...)
 			if err != nil {
 				globalClient.LogError("Loading the project", "error", err)
 				return errLogged.Wrap(err)
 			}
 
-			for _, s := range slices.Concat(cmd.Args().Slice(), slices.Sorted(maps.Keys(scale))) {
+			for _, s := range slices.Concat(services, slices.Sorted(maps.Keys(scale))) {
 				_, ok := p.Services[s]
 				if !ok {
 					err := client.ErrNotFound.WithKindName(client.KindInstance, s)
@@ -184,16 +249,16 @@ func newUpCommand() *cli.Command {
 				}
 			}
 
-			if cmd.Bool("external-healthd") {
+			if externalHealthd {
 				p.ClientConfig.Healthd.External = true
 			}
 			// Before anything reads it: a --recreate runs down first, which
 			// removes the DNS wiring unless DNS is off.
-			if !cmd.Bool("no-dns") && !p.ClientConfig.DNS.Disabled && globalClient.Restricted() {
+			if !noDNS && !p.ClientConfig.DNS.Disabled && globalClient.Restricted() {
 				globalClient.LogWarn(restrictedDNSWarning)
 				p.ClientConfig.DNS.Disabled = true
 			}
-			if cmd.Bool("allow-local-storage") {
+			if allowLocalStorage {
 				p.ClientConfig.AllowLocalStorage = true
 			}
 
@@ -247,23 +312,23 @@ func newUpCommand() *cli.Command {
 				return errLogged.Wrap(err)
 			}
 
-			usesHealthd := !cmd.Bool("no-healthd")
+			usesHealthd := !noHealthd
 			if usesHealthd && !healthdInUseByProject(globalClient, p) {
 				usesHealthd = false
 			}
 
 			buildMode := client.BuildAuto
-			if cmd.Bool("build") {
+			if build {
 				buildMode = client.BuildForce
-			} else if cmd.Bool("no-build") {
+			} else if noBuild {
 				buildMode = client.BuildNever
 			}
 			buildInfo := client.BuildInfo{
 				Mode:             buildMode,
-				PreferredBuilder: cmd.String("builder"),
+				PreferredBuilder: builder,
 			}
 
-			runOptions := []client.Option{client.OptionTimeout(cmd.Duration("timeout"))}
+			runOptions := []client.Option{client.OptionTimeout(timeout)}
 			if !p.ClientConfig.Healthd.External && !usesHealthd {
 				runOptions = append(runOptions, client.OptionNoHealthd())
 			}
@@ -272,17 +337,15 @@ func newUpCommand() *cli.Command {
 				runOptions = append(runOptions, client.OptionExternalHealthd())
 			}
 
-			recreate := cmd.Bool("recreate")
-
 			args := filterResourcesArgs{
-				OnlyServices:     cmd.Args().Slice(),
-				WithDependencies: !cmd.Bool("no-deps"),
+				OnlyServices:     services,
+				WithDependencies: !noDeps,
 				Reverse:          recreate,
 			}
 
 			// "missing" and the legacy "policy" are the default, as is anything unknown.
 			pullMode := client.PullMissing
-			switch cmd.String("pull") {
+			switch pullPolicy {
 			case "always":
 				pullMode = client.PullAlways
 			case "never":
@@ -290,7 +353,7 @@ func newUpCommand() *cli.Command {
 			}
 
 			var progress *progressRenderer
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress = newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor, "up")
 				progress.Start(ctx, c)
 				defer progress.Stop(c)
@@ -299,13 +362,13 @@ func newUpCommand() *cli.Command {
 			// The ensure below carries no pull mode, so this is where --pull
 			// lands. Built images stay with builtServices, healthd with healthdUp.
 			err = pull(ctx, p, pullC, pullArgs{
-				Services:        cmd.Args().Slice(),
-				WithDeps:        !cmd.Bool("no-deps"),
+				Services:        services,
+				WithDeps:        !noDeps,
 				IgnoreBuildable: true,
 				Pull:            pullMode,
 				Scale:           scale,
-				Workers:         cmd.Root().Int("workers"),
-				Debug:           cmd.Root().Bool("debug"),
+				Workers:         g.Workers,
+				Debug:           g.Debug,
 				Writer:          cmd.Root().ErrWriter,
 				Progress:        progress,
 			})
@@ -314,7 +377,7 @@ func newUpCommand() *cli.Command {
 			}
 
 			// A rebuilt image only reaches an instance created from it again.
-			downServices, downNoDeps := cmd.Args().Slice(), cmd.Bool("no-deps")
+			downServices, downNoDeps := services, noDeps
 			if !recreate && buildMode == client.BuildForce {
 				downServices = builtServices(p, args)
 				downNoDeps = true
@@ -324,20 +387,20 @@ func newUpCommand() *cli.Command {
 
 			if recreate {
 				err = down(ctx, p, rc, downArgs{
-					Project:       cmd.Bool("project"),
+					Project:       false,
 					Volumes:       false,
 					Images:        false,
-					Timeout:       cmd.Duration("timeout"),
+					Timeout:       timeout,
 					NoDeps:        downNoDeps,
 					NoNetworks:    len(downServices) != 0,
 					Services:      downServices,
-					Workers:       cmd.Root().Int("workers"),
-					Debug:         cmd.Root().Bool("debug"),
+					Workers:       g.Workers,
+					Debug:         g.Debug,
 					Scale:         scale,
 					Writer:        cmd.Root().ErrWriter,
 					Reverse:       true,
 					NoHealthd:     !usesHealthd,
-					RemoveOrphans: cmd.Bool("remove-orphans"),
+					RemoveOrphans: removeOrphans,
 
 					// A delete that failed here must not look like success: the
 					// ensure below would accept the surviving instance and exit 0.
@@ -351,16 +414,16 @@ func newUpCommand() *cli.Command {
 
 			if usesHealthd && !p.ClientConfig.Healthd.External {
 				err = healthdUp(ctx, p, c, healthdUpArgs{
-					Binary:   cmd.String("healthd-binary"),
+					Binary:   healthdBinary,
 					Image:    healthdImage(),
-					Incus:    cmd.String("healthd-incus"),
-					Network:  cmd.String("healthd-network"),
-					Scope:    cmd.String("healthd-scope"),
-					Pull:     cmd.String("pull"),
-					Timeout:  cmd.Duration("timeout"),
-					Workers:  cmd.Root().Int("workers"),
-					Debug:    cmd.Root().Bool("debug"),
-					Trace:    cmd.Root().Bool("trace"),
+					Incus:    healthdIncus,
+					Network:  healthdNetwork,
+					Scope:    healthdScope,
+					Pull:     pullPolicy,
+					Timeout:  timeout,
+					Workers:  g.Workers,
+					Debug:    g.Debug,
+					Trace:    g.Trace,
 					Writer:   cmd.Root().ErrWriter,
 					Progress: progress,
 				})
@@ -374,7 +437,7 @@ func newUpCommand() *cli.Command {
 			// attached to them down too, or the delete fails with "in use".
 			var dnsConfigs map[string]string
 			var dnsSubject string
-			if cmd.Bool("no-dns") {
+			if noDNS {
 				p.ClientConfig.DNS.Disabled = true
 			}
 
@@ -382,11 +445,11 @@ func newUpCommand() *cli.Command {
 			if usesDNS {
 				err = dnsUp(ctx, p, c, dnsUpArgs{
 					Image:    dnsImage(),
-					Pull:     cmd.String("pull"),
-					Timeout:  cmd.Duration("timeout"),
-					Workers:  cmd.Root().Int("workers"),
-					Debug:    cmd.Root().Bool("debug"),
-					Trace:    cmd.Root().Bool("trace"),
+					Pull:     pullPolicy,
+					Timeout:  timeout,
+					Workers:  g.Workers,
+					Debug:    g.Debug,
+					Trace:    g.Trace,
 					Writer:   cmd.Root().ErrWriter,
 					Progress: progress,
 				})
@@ -394,7 +457,7 @@ func newUpCommand() *cli.Command {
 					return err
 				}
 
-				dnsAddrs, err := resolveDNSIPs(ctx, c, cmd.Duration("timeout"))
+				dnsAddrs, err := resolveDNSIPs(ctx, c, timeout)
 				if err != nil {
 					c.LogError("Getting dns daemon IP", "error", err)
 					return errLogged.Wrap(err)
@@ -453,7 +516,7 @@ func newUpCommand() *cli.Command {
 					c.LogError("Finding healthd", "error", herr)
 					return errLogged.Wrap(herr)
 				}
-				err = waitSidecarReady(ctx, cmd.Duration("timeout"), name, hc.IncusProject(), 9153, os.Getenv("INCUS_COMPOSE_HEALTHD_HTTP_TOKEN"))
+				err = waitSidecarReady(ctx, timeout, name, hc.IncusProject(), 9153, os.Getenv("INCUS_COMPOSE_HEALTHD_HTTP_TOKEN"))
 				if err != nil {
 					c.LogError("Waiting for healthd to be ready", "error", err)
 					return errLogged.Wrap(err)
@@ -465,7 +528,7 @@ func newUpCommand() *cli.Command {
 					c.LogError("Finding the dns daemon", "error", derr)
 					return errLogged.Wrap(derr)
 				}
-				err = waitSidecarReady(ctx, cmd.Duration("timeout"), name, proj, 9153, os.Getenv("INCUS_COMPOSE_DNS_HTTP_TOKEN"))
+				err = waitSidecarReady(ctx, timeout, name, proj, 9153, os.Getenv("INCUS_COMPOSE_DNS_HTTP_TOKEN"))
 				if err != nil {
 					c.LogError("Waiting for the dns daemon to be ready", "error", err)
 					return errLogged.Wrap(err)
@@ -486,7 +549,7 @@ func newUpCommand() *cli.Command {
 
 			myResources := filterResources(p, resources, args)
 
-			stack := client.NewStack(c, client.StackWorkers(cmd.Root().Int("workers")), client.StackFailFast())
+			stack := client.NewStack(c, client.StackWorkers(g.Workers), client.StackFailFast())
 			stack.AddOrdered(order, myResources)
 
 			c.LogDebug("Ensure", "resources", stack.All())
@@ -495,7 +558,7 @@ func newUpCommand() *cli.Command {
 			if buildInfo.Mode != client.BuildAuto || buildInfo.PreferredBuilder != "" {
 				startOptions = append(startOptions, client.OptionBuild(buildInfo))
 			}
-			startOptions = append(startOptions, client.OptionDependencyTimeout(cmd.Duration("dependency-timeout")))
+			startOptions = append(startOptions, client.OptionDependencyTimeout(dependencyTimeout))
 
 			err = stack.ForAction(client.ActionEnsure).Run(ctx, client.ActionEnsure, startOptions...)
 			if err != nil {
@@ -507,8 +570,8 @@ func newUpCommand() *cli.Command {
 			if err != nil {
 				c.LogWarn("Listing orphaned instances", "error", err)
 			} else if len(orphans) > 0 {
-				if cmd.Bool("remove-orphans") {
-					err = removeOrphanInstances(ctx, c, orphans, cmd.Root().Int("workers"), cmd.Duration("timeout"))
+				if removeOrphans {
+					err = removeOrphanInstances(ctx, c, orphans, g.Workers, timeout)
 					if err != nil {
 						c.LogError("Removing orphaned instances", "error", err)
 						return errLogged.Wrap(err)
@@ -542,9 +605,9 @@ func newUpCommand() *cli.Command {
 					Scale:        scale,
 					FilterArgs:   args,
 					Order:        order,
-					Workers:      cmd.Root().Int("workers"),
-					Timeout:      cmd.Duration("timeout"),
-					StartUpdated: !cmd.Bool("no-start"),
+					Workers:      g.Workers,
+					Timeout:      timeout,
+					StartUpdated: !noStart,
 					StartOptions: startOptions,
 					BackfillDNS:  len(dnsConfigs) > 0,
 					Pull:         pullMode,
@@ -573,7 +636,7 @@ func newUpCommand() *cli.Command {
 
 			// Start
 			startFilter := func(r client.Resource) bool {
-				if cmd.Bool("no-start") && r.Kind() == client.KindInstance {
+				if noStart && r.Kind() == client.KindInstance {
 					return false
 				}
 
@@ -587,7 +650,7 @@ func newUpCommand() *cli.Command {
 			}
 
 			// Nothing was started, so there is nothing to stream logs from.
-			if cmd.Bool("detach") || cmd.Bool("no-start") {
+			if detach || noStart {
 				_ = c.Done()
 				return nil
 			}
@@ -611,11 +674,11 @@ func newUpCommand() *cli.Command {
 			// services but preserve instances, volumes and networks,
 			// matching the behavior of `docker compose up` on Ctrl-C.
 			return stop(ctx, p, rc, stopArgs{
-				Timeout:  cmd.Duration("timeout"),
-				NoDeps:   cmd.Bool("no-deps"),
-				Services: cmd.Args().Slice(),
-				Workers:  cmd.Root().Int("workers"),
-				Debug:    cmd.Root().Bool("debug"),
+				Timeout:  timeout,
+				NoDeps:   noDeps,
+				Services: services,
+				Workers:  g.Workers,
+				Debug:    g.Debug,
 				Scale:    scale,
 				Writer:   cmd.Root().ErrWriter,
 				Reverse:  true,

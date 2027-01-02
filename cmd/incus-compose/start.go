@@ -164,38 +164,47 @@ func start(ctx context.Context, p *project.Project, c *client.Client, args start
 }
 
 //nolint:dupl // mirrors newStopCommand's shape intentionally; both are thin lifecycle-command wrappers around start()/stop().
-func newStartCommand() *cli.Command {
+func newStartCommand(g *globalFlags) *cli.Command {
+	var args startArgs
+	var scales []string
+
 	return &cli.Command{
-		Name:          "start",
-		Usage:         "Start stopped services",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "start",
+		Usage:     "Start stopped services",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &args.Services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for starting",
-				Value:   2 * time.Minute,
-				Sources: cli.EnvVars("INCUS_COMPOSE_START_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for starting",
+				Value:       2 * time.Minute,
+				Destination: &args.Timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_START_TIMEOUT"),
 			},
 			&cli.BoolFlag{
-				Name:    "with-deps",
-				Usage:   "Also start linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_START_WITH_DEPS"),
+				Name:        "with-deps",
+				Usage:       "Also start linked services",
+				Destination: &args.WithDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_START_WITH_DEPS"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "scale",
-				Usage:   "Scale SERVICE to NUM instances (service=num)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_SCALE"),
+				Name:        "scale",
+				Usage:       "Scale SERVICE to NUM instances (service=num)",
+				Destination: &scales,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_SCALE"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			scale, err := parseScale(cmd.StringSlice("scale"))
+			scale, err := parseScale(scales)
 			if err != nil {
 				return err
 			}
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -207,15 +216,12 @@ func newStartCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			return start(ctx, p, c, startArgs{
-				Services: cmd.Args().Slice(),
-				WithDeps: cmd.Bool("with-deps"),
-				Scale:    scale,
-				Timeout:  cmd.Duration("timeout"),
-				Workers:  cmd.Root().Int("workers"),
-				Debug:    cmd.Root().Bool("debug"),
-				Writer:   cmd.Root().ErrWriter,
-			})
+			args.Scale = scale
+			args.Workers = g.Workers
+			args.Debug = g.Debug
+			args.Writer = cmd.Root().ErrWriter
+
+			return start(ctx, p, c, args)
 		},
 	}
 }

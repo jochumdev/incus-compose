@@ -800,87 +800,104 @@ func dnsEnsure(ctx context.Context, hc *client.Client, stack *client.Stack, para
 	return nil
 }
 
-func newDNSUpCommand() *cli.Command {
+func newDNSUpCommand(g *globalFlags) *cli.Command {
+	var upArgs dnsUpArgs
+
 	return &cli.Command{
 		Name:  "up",
 		Usage: "Create or recreate the ic-dns sidecar",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:    "incus",
-				Usage:   `Connection URL of the incus to connect to from inside the sidecar. Empty = detect the ip from the bridge we are connected to`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_INCUS"),
+				Name:        "incus",
+				Usage:       `Connection URL of the incus to connect to from inside the sidecar. Empty = detect the ip from the bridge we are connected to`,
+				Destination: &upArgs.Incus,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_INCUS"),
 			},
 			&cli.StringFlag{
-				Name:    "network",
-				Usage:   "Incus bridge for dns to use (default: the network of the project it runs in)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_NETWORK"),
+				Name:        "network",
+				Usage:       "Incus bridge for dns to use (default: the network of the project it runs in)",
+				Destination: &upArgs.Network,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_NETWORK"),
 			},
 			&cli.StringFlag{
-				Name:    "ipv4",
-				Usage:   "Static IPv4 address on the daemon's nic",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_IPV4"),
+				Name:        "ipv4",
+				Usage:       "Static IPv4 address on the daemon's nic",
+				Destination: &upArgs.IPv4Address,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_IPV4"),
 			},
 			&cli.StringFlag{
-				Name:    "ipv6",
-				Usage:   "Static IPv6 address on the daemon's nic",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_IPV6"),
+				Name:        "ipv6",
+				Usage:       "Static IPv6 address on the daemon's nic",
+				Destination: &upArgs.IPv6Address,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_IPV6"),
 			},
 			&cli.StringFlag{
-				Name:    "scope",
-				Usage:   "Which scope dns uses: `global` (shared, in its own project) or `project` (a sidecar of its own); loses to a scope the project already carries",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_SCOPE"),
+				Name:        "scope",
+				Usage:       "Which scope dns uses: `global` (shared, in its own project) or `project` (a sidecar of its own); loses to a scope the project already carries",
+				Destination: &upArgs.Scope,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_SCOPE"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-metrics",
-				Usage:   "Disable metrics reporting",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_NO_METRICS"),
+				Name:        "no-metrics",
+				Usage:       "Disable metrics reporting",
+				Destination: &upArgs.NoMetrics,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_NO_METRICS"),
 			},
 			&cli.StringFlag{
-				Name:    "listen",
-				Usage:   "Address to answer DNS on, UDP and TCP",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_LISTEN"),
+				Name:        "listen",
+				Usage:       "Address to answer DNS on, UDP and TCP",
+				Destination: &upArgs.Listen,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_LISTEN"),
 			},
 			&cli.StringFlag{
-				Name:    "http",
-				Usage:   "Address to serve /metrics, /health and /ready on",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_HTTP"),
+				Name:        "http",
+				Usage:       "Address to serve /metrics, /health and /ready on",
+				Destination: &upArgs.HTTP,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_HTTP"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "forward",
-				Usage:   "Upstream DNS server(s) for names we do not serve",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_FORWARD"),
+				Name:        "forward",
+				Usage:       "Upstream DNS server(s) for names we do not serve",
+				Destination: &upArgs.Forward,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_FORWARD"),
 			},
 			&cli.StringFlag{
-				Name:    "suffix",
-				Usage:   "TLD every project's zone is built under",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_SUFFIX"),
+				Name:        "suffix",
+				Usage:       "TLD every project's zone is built under",
+				Destination: &upArgs.Suffix,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_SUFFIX"),
 			},
 			&cli.UintFlag{
-				Name:    "ttl",
-				Usage:   "Seconds a record is served for",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_TTL"),
+				Name:        "ttl",
+				Usage:       "Seconds a record is served for",
+				Destination: &upArgs.TTL,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_TTL"),
 			},
 			&cli.StringFlag{
-				Name:    "project-marker",
-				Usage:   "Project config `KEY=VALUE` that opts a project in",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_PROJECT_MARKER"),
+				Name:        "project-marker",
+				Usage:       "Project config `KEY=VALUE` that opts a project in",
+				Destination: &upArgs.ProjectMarker,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_PROJECT_MARKER"),
 			},
 			&cli.StringFlag{
-				Name:    "pull",
-				Usage:   `Pull image before running ("always"|"missing"|"never"|"policy")`,
-				Value:   "policy",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_PULL"),
+				Name:        "pull",
+				Usage:       `Pull image before running ("always"|"missing"|"never"|"policy")`,
+				Value:       "policy",
+				Destination: &upArgs.Pull,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_PULL"),
 			},
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for creating and starting",
-				Value:   10 * time.Second,
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for creating and starting",
+				Value:       10 * time.Second,
+				Destination: &upArgs.Timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_TIMEOUT"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "allow-transfer",
-				Usage:   "CIDR(s) that may ask for a zone transfer; empty allows nobody",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_ALLOW_TRANSFER", "DNS_ALLOW_TRANSFER"),
+				Name:        "allow-transfer",
+				Usage:       "CIDR(s) that may ask for a zone transfer; empty allows nobody",
+				Destination: &upArgs.AllowTransfer,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_ALLOW_TRANSFER", "DNS_ALLOW_TRANSFER"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -897,37 +914,20 @@ func newDNSUpCommand() *cli.Command {
 				return client.ErrRestricted.WithText("ic-dns enrolls with a trust token, which only the admin can mint; the admin runs it")
 			}
 
-			p, err := dnsProject(ctx, cmd)
+			p, err := dnsProject(ctx, g)
 			if err != nil {
 				globalClient.LogError("Configuring the project", "error", err)
 				return errLogged.Wrap(err)
 			}
 
-			upArgs := dnsUpArgs{
-				Image:         dnsImage(),
-				Incus:         cmd.String("incus"),
-				Network:       cmd.String("network"),
-				IPv4Address:   cmd.String("ipv4"),
-				IPv6Address:   cmd.String("ipv6"),
-				Scope:         cmd.String("scope"),
-				NoMetrics:     cmd.Bool("no-metrics"),
-				Listen:        cmd.String("listen"),
-				HTTP:          cmd.String("http"),
-				Forward:       cmd.StringSlice("forward"),
-				Suffix:        cmd.String("suffix"),
-				TTL:           cmd.Uint("ttl"),
-				ProjectMarker: cmd.String("project-marker"),
-				Pull:          cmd.String("pull"),
-				Timeout:       cmd.Duration("timeout"),
-				Workers:       cmd.Root().Int("workers"),
-				Debug:         cmd.Root().Bool("debug"),
-				Trace:         cmd.Root().Bool("trace"),
-				Writer:        cmd.Root().ErrWriter,
-				AllowTransfer: cmd.StringSlice("allow-transfer"),
-			}
+			upArgs.Image = dnsImage()
+			upArgs.Workers = g.Workers
+			upArgs.Debug = g.Debug
+			upArgs.Trace = g.Trace
+			upArgs.Writer = cmd.Root().ErrWriter
 
 			if p == nil {
-				rp, err := loadRemoteProject(ctx, cmd)
+				rp, err := loadRemoteProject(ctx, g)
 				if err != nil {
 					globalClient.LogError("Configuring the remote project", "error", err)
 					return errLogged.Wrap(err)

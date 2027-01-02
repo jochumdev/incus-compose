@@ -9,16 +9,19 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newHealthdRestartCommand() *cli.Command {
+func newHealthdRestartCommand(g *globalFlags) *cli.Command {
+	var timeout time.Duration
+
 	return &cli.Command{
 		Name:  "restart",
 		Usage: "Restart the ic-healthd sidecar",
 		Flags: []cli.Flag{
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for stopping",
-				Value:   10 * time.Second,
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_RESTART_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for stopping",
+				Value:       10 * time.Second,
+				Destination: &timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_RESTART_TIMEOUT"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -32,7 +35,7 @@ func newHealthdRestartCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveHealthdTarget(ctx, cmd, globalClient)
+			target, done, err := resolveHealthdTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding healthd", "error", err)
 				return errLogged.Wrap(err)
@@ -41,7 +44,7 @@ func newHealthdRestartCommand() *cli.Command {
 
 			c, h := target.client, target.instance
 
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress := newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor, "healthd restart")
 				progress.Start(ctx, c)
 				defer progress.Stop(c)
@@ -52,7 +55,6 @@ func newHealthdRestartCommand() *cli.Command {
 				return errLogged.Wrap(err)
 			}
 
-			timeout := cmd.Duration("timeout")
 			if err := h.Stop(ctx, client.OptionForce(), client.OptionTimeout(timeout)); err != nil {
 				c.LogWarn("Stopping healthd", "error", err)
 			}

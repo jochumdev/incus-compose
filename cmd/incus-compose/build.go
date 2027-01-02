@@ -12,33 +12,44 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newBuildCommand() *cli.Command {
+func newBuildCommand(g *globalFlags) *cli.Command {
+	var noCache bool
+	var pull string
+	var builder string
+	var services []string
+
 	return &cli.Command{
-		Name:          "build",
-		Usage:         "Build or rebuild service images",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "build",
+		Usage:     "Build or rebuild service images",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "no-cache",
-				Usage:   "Do not use a cache when building the image",
-				Sources: cli.EnvVars("INCUS_COMPOSE_BUILD_NO_CACHE"),
+				Name:        "no-cache",
+				Usage:       "Do not use a cache when building the image",
+				Destination: &noCache,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_BUILD_NO_CACHE"),
 			},
 			&cli.StringFlag{
-				Name:    "pull",
-				Usage:   `Pull image before running ("always"|"missing"|"never"|"policy")`,
-				Value:   "policy",
-				Sources: cli.EnvVars("INCUS_COMPOSE_BUILD_PULL"),
+				Name:        "pull",
+				Usage:       `Pull image before running ("always"|"missing"|"never"|"policy")`,
+				Value:       "policy",
+				Destination: &pull,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_BUILD_PULL"),
 			},
 			&cli.StringFlag{
-				Name:    "builder",
-				Usage:   "Preferred builder, binary name or absolute path. Empty for auto-detect.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_BUILD_BUILDER"),
+				Name:        "builder",
+				Usage:       "Preferred builder, binary name or absolute path. Empty for auto-detect.",
+				Destination: &builder,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_BUILD_BUILDER"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd, client.EnsureProjectWithCreate())
+			p, c, err := loadProject(ctx, g, client.EnsureProjectWithCreate())
 			if err != nil {
 				return err
 			}
@@ -50,7 +61,7 @@ func newBuildCommand() *cli.Command {
 			}
 			defer c.WarnError(c.Done, "Failure during Client.Done()")
 
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress := newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor(ctx), "build")
 				progress.Start(ctx, c)
 				defer progress.Stop(c)
@@ -62,11 +73,7 @@ func newBuildCommand() *cli.Command {
 				return errLogged.Wrap(err)
 			}
 
-			noCache := cmd.Bool("no-cache")
-			pull := cmd.String("pull")
-			services := cmd.Args().Slice()
-
-			stack := client.NewStack(c, client.StackSortDescending(), client.StackWorkers(cmd.Root().Int("workers")))
+			stack := client.NewStack(c, client.StackSortDescending(), client.StackWorkers(g.Workers))
 
 			for service, resources := range allResources {
 				if len(services) > 0 && !slices.Contains(services, service) {
@@ -96,7 +103,7 @@ func newBuildCommand() *cli.Command {
 			}
 
 			if len(stack.All()) < 1 {
-				if cmd.Args().Len() > 0 {
+				if len(services) > 0 {
 					err = errors.New("no build-configured services matched the filter")
 					c.LogError(err.Error())
 					return errLogged.Wrap(err)
@@ -108,7 +115,7 @@ func newBuildCommand() *cli.Command {
 
 			buildInfo := client.BuildInfo{
 				Mode:             client.BuildForce,
-				PreferredBuilder: cmd.String("builder"),
+				PreferredBuilder: builder,
 			}
 
 			ensureOpts := []client.Option{

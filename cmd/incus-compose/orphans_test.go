@@ -84,7 +84,7 @@ func TestFilterOrphanInstances(t *testing.T) {
 func TestRemoveOrphansFlags(t *testing.T) {
 	tests := []struct {
 		name string
-		cmd  func() *cli.Command
+		cmd  func(*globalFlags) *cli.Command
 		args []string
 		env  map[string]string
 		want bool
@@ -135,7 +135,7 @@ func TestRemoveOrphansFlags(t *testing.T) {
 				t.Setenv(k, v)
 			}
 
-			cmd := tt.cmd()
+			cmd := tt.cmd(&globalFlags{})
 			var got bool
 			cmd.Action = func(_ context.Context, c *cli.Command) error {
 				got = c.Bool("remove-orphans")

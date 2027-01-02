@@ -12,16 +12,21 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newHealthdStatusCommand() *cli.Command {
+func newHealthdStatusCommand(g *globalFlags) *cli.Command {
+	var format string
+	var port int
+	var metrics bool
+
 	return &cli.Command{
 		Name:  "status",
 		Usage: "Prints the status of healthd",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:    "format",
-				Usage:   "Format the output. Values: [text | json]",
-				Value:   "text",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_STATUS_FORMAT"),
+				Name:        "format",
+				Usage:       "Format the output. Values: [text | json]",
+				Value:       "text",
+				Destination: &format,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_STATUS_FORMAT"),
 				Action: func(ctx context.Context, cmd *cli.Command, v string) error {
 					if !slices.Contains([]string{"text", "json"}, v) {
 						return fmt.Errorf("invalid format: %s (must be text or json)", v)
@@ -30,15 +35,17 @@ func newHealthdStatusCommand() *cli.Command {
 				},
 			},
 			&cli.IntFlag{
-				Name:    "port",
-				Usage:   "HTTP port to query",
-				Value:   9153,
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_HTTP_PORT"),
+				Name:        "port",
+				Usage:       "HTTP port to query",
+				Value:       9153,
+				Destination: &port,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_HTTP_PORT"),
 			},
 			&cli.BoolFlag{
-				Name:    "metrics",
-				Usage:   "Include Prometheus metrics in output",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_STATUS_METRICS"),
+				Name:        "metrics",
+				Usage:       "Include Prometheus metrics in output",
+				Destination: &metrics,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_STATUS_METRICS"),
 			},
 		},
 		Before: readOnly,
@@ -53,7 +60,7 @@ func newHealthdStatusCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveHealthdTarget(ctx, cmd, globalClient)
+			target, done, err := resolveHealthdTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding healthd", "error", err)
 				return errLogged.Wrap(err)
@@ -75,10 +82,10 @@ func newHealthdStatusCommand() *cli.Command {
 			var metricsBody string
 
 			if state.IncusInstance.Status == "Running" {
-				status, metricsBody = fetchSidecarStatus(ctx, target.instance.IncusName(), target.client.IncusProject(), cmd.Int("port"), cmd.Bool("metrics"), os.Getenv("INCUS_COMPOSE_HEALTHD_HTTP_TOKEN"))
+				status, metricsBody = fetchSidecarStatus(ctx, target.instance.IncusName(), target.client.IncusProject(), port, metrics, os.Getenv("INCUS_COMPOSE_HEALTHD_HTTP_TOKEN"))
 			}
 
-			return renderSidecarStatus(cmd.Root().Writer, cmd.String("format"), status, ipv4, ipv6, metricsBody)
+			return renderSidecarStatus(cmd.Root().Writer, format, status, ipv4, ipv6, metricsBody)
 		},
 	}
 }

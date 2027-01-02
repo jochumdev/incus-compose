@@ -12,14 +12,22 @@ import (
 )
 
 // execCommand implements `incus-compose exec` similar to `docker compose exec`.
-func newExecCommand() *cli.Command {
+func newExecCommand(g *globalFlags) *cli.Command {
+	var dryRun bool
+	var env []string
+	var index int
+	var noTTY bool
+	var user string
+	var group string
+	var workdir string
+
 	nthArg := 1
 	return &cli.Command{
 		Name:          "exec",
 		Usage:         "Execute a command in a running instance",
 		Category:      "compose",
 		ArgsUsage:     "SERVICE COMMAND [ARGS...]",
-		ShellComplete: completeServiceFirst,
+		ShellComplete: completeServiceFirst(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "detach",
@@ -28,26 +36,30 @@ func newExecCommand() *cli.Command {
 				Sources: cli.EnvVars("INCUS_COMPOSE_EXEC_DETACH"),
 			},
 			&cli.BoolFlag{
-				Name:  "dry-run",
-				Usage: "Execute command in dry run mode",
+				Name:        "dry-run",
+				Usage:       "Execute command in dry run mode",
+				Destination: &dryRun,
 			},
 			&cli.StringSliceFlag{
-				Name:    "env",
-				Aliases: []string{"e"},
-				Usage:   "Set environment variables (KEY=VALUE). May be specified multiple times.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_EXEC_ENV"),
+				Name:        "env",
+				Aliases:     []string{"e"},
+				Usage:       "Set environment variables (KEY=VALUE). May be specified multiple times.",
+				Destination: &env,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_EXEC_ENV"),
 			},
 			&cli.IntFlag{
-				Name:    "index",
-				Usage:   "Index of the container if service has multiple replicas",
-				Value:   0,
-				Sources: cli.EnvVars("INCUS_COMPOSE_EXEC_INDEX"),
+				Name:        "index",
+				Usage:       "Index of the container if service has multiple replicas",
+				Value:       0,
+				Destination: &index,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_EXEC_INDEX"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-tty",
-				Usage:   "Disable pseudo-TTY allocation. By default a TTY is allocated when available.",
-				Aliases: []string{"T"},
-				Sources: cli.EnvVars("INCUS_COMPOSE_EXEC_NO_TTY"),
+				Name:        "no-tty",
+				Usage:       "Disable pseudo-TTY allocation. By default a TTY is allocated when available.",
+				Aliases:     []string{"T"},
+				Destination: &noTTY,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_EXEC_NO_TTY"),
 			},
 			&cli.BoolFlag{
 				Name:    "privileged",
@@ -59,6 +71,7 @@ func newExecCommand() *cli.Command {
 				Aliases:     []string{"u"},
 				Usage:       "Run the command as this user",
 				DefaultText: `the instance's UID`,
+				Destination: &user,
 				Sources:     cli.EnvVars("INCUS_COMPOSE_EXEC_USER"),
 			},
 			&cli.StringFlag{
@@ -66,13 +79,15 @@ func newExecCommand() *cli.Command {
 				Aliases:     []string{"g"},
 				Usage:       "Run the command as this group",
 				DefaultText: `the instance's GID`,
+				Destination: &group,
 				Sources:     cli.EnvVars("INCUS_COMPOSE_EXEC_GROUP"),
 			},
 			&cli.StringFlag{
-				Name:    "workdir",
-				Aliases: []string{"w"},
-				Usage:   "Path to workdir directory for this command",
-				Sources: cli.EnvVars("INCUS_COMPOSE_EXEC_WORKDIR"),
+				Name:        "workdir",
+				Aliases:     []string{"w"},
+				Usage:       "Path to workdir directory for this command",
+				Destination: &workdir,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_EXEC_WORKDIR"),
 			},
 		},
 		StopOnNthArg: &nthArg,
@@ -85,7 +100,7 @@ func newExecCommand() *cli.Command {
 			service := args[0]
 			args = args[1:]
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -97,32 +112,32 @@ func newExecCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			inst, err := serviceInstance(ctx, c, p, service, cmd.Int("index"))
+			inst, err := serviceInstance(ctx, c, p, service, index)
 			if err != nil {
 				return err
 			}
 
 			iArgs := []string{"exec"}
-			if cmd.Bool("no-tty") {
+			if noTTY {
 				iArgs = append(iArgs, "--mode", "non-interactive")
 			}
 
-			for _, e := range cmd.StringSlice("env") {
+			for _, e := range env {
 				iArgs = append(iArgs, "--env", e)
 			}
 
-			if cmd.String("workdir") != "" {
-				iArgs = append(iArgs, "--cwd", cmd.String("workdir"))
+			if workdir != "" {
+				iArgs = append(iArgs, "--cwd", workdir)
 			}
 
-			if cmd.String("user") != "" {
-				iArgs = append(iArgs, "--user", cmd.String("user"))
+			if user != "" {
+				iArgs = append(iArgs, "--user", user)
 			} else {
 				iArgs = append(iArgs, "--user", strconv.FormatUint(inst.State().UID, 10))
 			}
 
-			if cmd.String("group") != "" {
-				iArgs = append(iArgs, "--group", cmd.String("group"))
+			if group != "" {
+				iArgs = append(iArgs, "--group", group)
 			} else {
 				iArgs = append(iArgs, "--group", strconv.FormatUint(inst.State().GID, 10))
 			}
@@ -133,7 +148,7 @@ func newExecCommand() *cli.Command {
 			iArgs = append(iArgs, "--")
 			iArgs = append(iArgs, args...)
 
-			if cmd.Bool("dry-run") {
+			if dryRun {
 				execPath, err := exec.LookPath("incus")
 				if err != nil {
 					return errors.New("'incus' not found in PATH")
@@ -143,7 +158,7 @@ func newExecCommand() *cli.Command {
 				return err
 			}
 
-			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(cmd), []string{"INCUS_PROJECT=" + c.IncusProject()}, iArgs...)
+			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(g.Remote), []string{"INCUS_PROJECT=" + c.IncusProject()}, iArgs...)
 		},
 	}
 }

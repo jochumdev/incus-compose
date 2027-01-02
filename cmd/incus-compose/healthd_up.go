@@ -414,47 +414,56 @@ func healthdEnsure(ctx context.Context, hc *client.Client, stack *client.Stack, 
 	return nil
 }
 
-func newHealthdUpCommand() *cli.Command {
+func newHealthdUpCommand(g *globalFlags) *cli.Command {
+	var upArgs healthdUpArgs
+
 	return &cli.Command{
 		Name:  "up",
 		Usage: "Create or recreate the ic-healthd sidecar",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:    "binary",
-				Usage:   "Path to local ic-healthd binary (uses images:alpine/edge instead of OCI image)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_BINARY"),
+				Name:        "binary",
+				Usage:       "Path to local ic-healthd binary (uses images:alpine/edge instead of OCI image)",
+				Destination: &upArgs.Binary,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_BINARY"),
 			},
 			&cli.StringFlag{
-				Name:    "incus",
-				Usage:   `Connection URL of the incus to connect to from inside the sidecar. Empty = detect the ip from the bridge we are connected too`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_INCUS"),
+				Name:        "incus",
+				Usage:       `Connection URL of the incus to connect to from inside the sidecar. Empty = detect the ip from the bridge we are connected too`,
+				Destination: &upArgs.Incus,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_INCUS"),
 			},
 			&cli.StringFlag{
-				Name:    "network",
-				Usage:   "Incus bridge for healthd to use (default: the network of the project it runs in)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_NETWORK"),
+				Name:        "network",
+				Usage:       "Incus bridge for healthd to use (default: the network of the project it runs in)",
+				Destination: &upArgs.Network,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_NETWORK"),
 			},
 			&cli.StringFlag{
-				Name:    "scope",
-				Usage:   "Which healthd watches this project: `global` (shared, in its own project) or `project` (a sidecar of its own); loses to a scope the project already carries",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_SCOPE"),
+				Name:        "scope",
+				Usage:       "Which healthd watches this project: `global` (shared, in its own project) or `project` (a sidecar of its own); loses to a scope the project already carries",
+				Destination: &upArgs.Scope,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_SCOPE"),
 			},
 			&cli.StringFlag{
-				Name:    "pull",
-				Usage:   `Pull image before running ("always"|"missing"|"never"|"policy")`,
-				Value:   "policy",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_PULL"),
+				Name:        "pull",
+				Usage:       `Pull image before running ("always"|"missing"|"never"|"policy")`,
+				Value:       "policy",
+				Destination: &upArgs.Pull,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_PULL"),
 			},
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for creating and starting",
-				Value:   10 * time.Second,
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for creating and starting",
+				Value:       10 * time.Second,
+				Destination: &upArgs.Timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_TIMEOUT"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-metrics",
-				Usage:   "Disable metrics reporting",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_NO_METRICS"),
+				Name:        "no-metrics",
+				Usage:       "Disable metrics reporting",
+				Destination: &upArgs.NoMetrics,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_NO_METRICS"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -470,31 +479,22 @@ func newHealthdUpCommand() *cli.Command {
 				return client.ErrRestricted.WithText("ic-healthd enrolls with a trust token, which only the admin can mint; the admin runs it")
 			}
 
-			p, err := healthdProject(ctx, cmd)
+			p, err := healthdProject(ctx, g)
 			if err != nil {
 				globalClient.LogError("Configuring the project", "error", err)
 				return errLogged.Wrap(err)
 			}
 
-			upArgs := healthdUpArgs{
-				Binary:    cmd.String("binary"),
-				Image:     healthdImage(),
-				Incus:     cmd.String("incus"),
-				Network:   cmd.String("network"),
-				Scope:     cmd.String("scope"),
-				Pull:      cmd.String("pull"),
-				Timeout:   cmd.Duration("timeout"),
-				Workers:   cmd.Root().Int("workers"),
-				Debug:     cmd.Root().Bool("debug"),
-				Trace:     cmd.Root().Bool("trace"),
-				NoMetrics: cmd.Bool("no-metrics"),
-				Writer:    cmd.Root().ErrWriter,
-			}
+			upArgs.Image = healthdImage()
+			upArgs.Workers = g.Workers
+			upArgs.Debug = g.Debug
+			upArgs.Trace = g.Trace
+			upArgs.Writer = cmd.Root().ErrWriter
 
 			// No compose file to read, so there is no project to mark and
 			// nothing to gate on: just put the shared daemon on the server.
 			if p == nil {
-				rp, err := loadRemoteProject(ctx, cmd)
+				rp, err := loadRemoteProject(ctx, g)
 				if err != nil {
 					globalClient.LogError("Configuring the remote project", "error", err)
 					return errLogged.Wrap(err)

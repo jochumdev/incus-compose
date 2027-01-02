@@ -37,26 +37,34 @@ type backupVerifyReport struct {
 	Volumes   []backupVerifyResult `json:"volumes"`
 }
 
-func newBackupVerifyCommand() *cli.Command {
+func newBackupVerifyCommand(g *globalFlags) *cli.Command {
+	var format string
+	var timestamp string
+	var pool string
+
 	return &cli.Command{
 		Name:      "verify",
 		Usage:     "Check that a backup's restore points are all there",
 		ArgsUsage: "[TIMESTAMP]",
+		Arguments: []cli.Argument{
+			&cli.StringArg{Name: "timestamp", Destination: &timestamp},
+		},
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:  "format",
-				Usage: "Format the output. Values: [table | compact | yaml | json]",
-				Value: "table",
+				Name:        "format",
+				Usage:       "Format the output. Values: [table | compact | yaml | json]",
+				Value:       "table",
+				Destination: &format,
 				Action: func(ctx context.Context, cmd *cli.Command, v string) error {
 					return validateListFormat(v, "table", "compact", "yaml", "json")
 				},
 				Sources: cli.EnvVars("INCUS_COMPOSE_BACKUP_VERIFY_FORMAT"),
 			},
-			backupPoolFlag(),
+			backupPoolFlag(&pool),
 		},
 		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -68,7 +76,7 @@ func newBackupVerifyCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			backupConfig := resolveBackupConfig(cmd, p, c)
+			backupConfig := resolveBackupConfig(pool, p, c)
 
 			bc, err := c.Global().EnsureProject(c.Project() + backupProjectSuffix)
 			if err != nil {
@@ -89,7 +97,7 @@ func newBackupVerifyCommand() *cli.Command {
 				return errLogged.Wrap(err)
 			}
 
-			m, err := pickBackupManifest(manifests, cmd.Args().First())
+			m, err := pickBackupManifest(manifests, timestamp)
 			if err != nil {
 				c.LogError("Finding the backup", "error", err)
 				return errLogged.Wrap(err)
@@ -125,7 +133,7 @@ func newBackupVerifyCommand() *cli.Command {
 				return strings.Compare(a.Volume, b.Volume)
 			})
 
-			err = printBackupVerify(cmd.Root().Writer, cmd.String("format"), m, results, noColor(ctx))
+			err = printBackupVerify(cmd.Root().Writer, format, m, results, noColor(ctx))
 			if err != nil {
 				return err
 			}

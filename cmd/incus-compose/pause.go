@@ -97,27 +97,33 @@ func pause(ctx context.Context, p *project.Project, c *client.Client, action cli
 
 // newPauseCommand implements `incus-compose pause` and `unpause`, which freeze
 // and thaw a service's instances.
-func newPauseCommand(action client.Action) *cli.Command {
+func newPauseCommand(g *globalFlags, action client.Action) *cli.Command {
+	var args pauseArgs
+
 	name, usage := "pause", "Pause running services"
 	if action == client.ActionUnpause {
 		name, usage = "unpause", "Resume paused services"
 	}
 
 	return &cli.Command{
-		Name:          name,
-		Usage:         usage,
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      name,
+		Usage:     usage,
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &args.Services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "with-deps",
-				Usage:   "Also " + name + " linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_" + strings.ToUpper(name) + "_WITH_DEPS"),
+				Name:        "with-deps",
+				Usage:       "Also " + name + " linked services",
+				Destination: &args.WithDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_" + strings.ToUpper(name) + "_WITH_DEPS"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -129,13 +135,11 @@ func newPauseCommand(action client.Action) *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			return pause(ctx, p, c, action, pauseArgs{
-				Services: cmd.Args().Slice(),
-				WithDeps: cmd.Bool("with-deps"),
-				Workers:  cmd.Root().Int("workers"),
-				Debug:    cmd.Root().Bool("debug"),
-				Writer:   cmd.Root().ErrWriter,
-			})
+			args.Workers = g.Workers
+			args.Debug = g.Debug
+			args.Writer = cmd.Root().ErrWriter
+
+			return pause(ctx, p, c, action, args)
 		},
 	}
 }

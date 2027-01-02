@@ -10,8 +10,6 @@ import (
 	"os/exec"
 	"slices"
 
-	"github.com/urfave/cli/v3"
-
 	"github.com/lxc/incus-compose/client"
 	"github.com/lxc/incus-compose/project"
 )
@@ -48,20 +46,20 @@ func runIncus(ctx context.Context, stdout, stderr io.Writer, remote string, env 
 // proxyRemote is the remote the proxied incus commands run against.
 // INCUS_REMOTE is read first: the child inherits it, so it decides which server
 // the child reaches anyway, and an explicit --remote cannot overrule it there.
-func proxyRemote(cmd *cli.Command) string {
+func proxyRemote(flag string) string {
 	remote := os.Getenv("INCUS_REMOTE")
 	if remote != "" {
 		return remote
 	}
 
-	return cmd.Root().String("remote")
+	return flag
 }
 
 // loadProject loads the compose project and gets its per-project Incus client,
 // which the caller has to Open() unless it only reads. The Incus project has to
 // exist unless the caller passes client.EnsureProjectWithCreate(), which makes
 // it with the x-incus config.
-func loadProject(ctx context.Context, cmd *cli.Command, opts ...client.EnsureProjectOption) (*project.Project, *client.Client, error) {
+func loadProject(ctx context.Context, g *globalFlags, opts ...client.EnsureProjectOption) (*project.Project, *client.Client, error) {
 	globalClient, err := clientFromContext(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -72,7 +70,7 @@ func loadProject(ctx context.Context, cmd *cli.Command, opts ...client.EnsurePro
 		return nil, nil, err
 	}
 
-	p, err := project.New().Load(ctx, buildLoadOptions(ctx, cmd)...)
+	p, err := project.New().Load(ctx, buildLoadOptions(ctx, g)...)
 	if err != nil {
 		globalClient.LogError("Configuring the project", "error", err)
 		return nil, nil, errLogged.Wrap(err)

@@ -128,7 +128,13 @@ func stop(ctx context.Context, p *project.Project, c *client.Client, args stopAr
 
 // newStopCommand implements `incus-compose stop` and `kill`, which differ only
 // in whether the service is given a chance to shut down first.
-func newStopCommand(name, usage string) *cli.Command {
+func newStopCommand(g *globalFlags, name, usage string) *cli.Command {
+	var timeout time.Duration
+	var signal string
+	var withDeps bool
+	var scales []string
+	var services []string
+
 	var kill bool
 
 	switch name {
@@ -139,45 +145,52 @@ func newStopCommand(name, usage string) *cli.Command {
 	}
 
 	return &cli.Command{
-		Name:          name,
-		Usage:         usage,
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      name,
+		Usage:     usage,
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for stopping",
-				Value:   10 * time.Second,
-				Sources: cli.EnvVars("INCUS_COMPOSE_STOP_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for stopping",
+				Value:       10 * time.Second,
+				Destination: &timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_STOP_TIMEOUT"),
 				// A kill gives nothing time to happen.
 				Hidden: kill,
 			},
 			&cli.StringFlag{
-				Name:    "signal",
-				Aliases: []string{"s"},
-				Usage:   "Signal to send to the container",
-				Value:   "SIGKILL",
-				Hidden:  !kill,
+				Name:        "signal",
+				Aliases:     []string{"s"},
+				Usage:       "Signal to send to the container",
+				Value:       "SIGKILL",
+				Destination: &signal,
+				Hidden:      !kill,
 			},
 			&cli.BoolFlag{
-				Name:    "with-deps",
-				Usage:   "Also " + name + " linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_STOP_WITH_DEPS"),
+				Name:        "with-deps",
+				Usage:       "Also " + name + " linked services",
+				Destination: &withDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_STOP_WITH_DEPS"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "scale",
-				Usage:   "Scale SERVICE to NUM instances (service=num)",
-				Sources: cli.EnvVars("INCUS_COMPOSE_SCALE"),
+				Name:        "scale",
+				Usage:       "Scale SERVICE to NUM instances (service=num)",
+				Destination: &scales,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_SCALE"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			scale, err := parseScale(cmd.StringSlice("scale"))
+			scale, err := parseScale(scales)
 			if err != nil {
 				return err
 			}
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -189,25 +202,25 @@ func newStopCommand(name, usage string) *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			signal := strings.ToUpper(cmd.String("signal"))
+			signal = strings.ToUpper(signal)
 			if kill && signal != "SIGKILL" && signal != "KILL" && signal != "9" {
 				c.LogError("Unsupported signal", "signal", signal)
 				return errLogged.WithText("unsupported signal")
 			}
 
 			args := stopArgs{
-				Services: cmd.Args().Slice(),
-				NoDeps:   !cmd.Bool("with-deps"),
+				Services: services,
+				NoDeps:   !withDeps,
 				Force:    kill,
 				Scale:    scale,
-				Workers:  cmd.Root().Int("workers"),
-				Debug:    cmd.Root().Bool("debug"),
+				Workers:  g.Workers,
+				Debug:    g.Debug,
 				Writer:   cmd.Root().ErrWriter,
 				Reverse:  true,
 			}
 
 			if !kill {
-				args.Timeout = cmd.Duration("timeout")
+				args.Timeout = timeout
 			}
 
 			return stop(ctx, p, c, args)

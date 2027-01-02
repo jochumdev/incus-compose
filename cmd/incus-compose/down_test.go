@@ -90,7 +90,7 @@ func TestDownFlags(t *testing.T) {
 				t.Setenv(k, v)
 			}
 
-			cmd := newDownCommand()
+			cmd := newDownCommand(&globalFlags{})
 			var capturedRmi string
 			var capturedVolumes bool
 			var capturedImages bool
@@ -117,13 +117,13 @@ func TestDownFlags(t *testing.T) {
 	}
 
 	t.Run("down <service> --volumes flag parsing", func(t *testing.T) {
-		cmd := newDownCommand()
+		cmd := newDownCommand(&globalFlags{})
 		var capturedVolumes bool
 		var capturedArgs []string
 
 		cmd.Action = func(ctx context.Context, c *cli.Command) error {
 			capturedVolumes = c.Bool("volumes")
-			capturedArgs = c.Args().Slice()
+			capturedArgs = c.StringArgs("service")
 			return nil
 		}
 
@@ -132,6 +132,35 @@ func TestDownFlags(t *testing.T) {
 		assert.True(t, capturedVolumes, "volumes flag should be true")
 		assert.Equal(t, []string{"app"}, capturedArgs)
 	})
+}
+
+// TestServiceArguments covers every command that documents services, since one
+// that does not declare them silently acts on the whole project.
+func TestServiceArguments(t *testing.T) {
+	t.Parallel()
+
+	tested := 0
+	err := newRootCommand().Walk(func(cmd *cli.Command) error {
+		if cmd.ArgsUsage != "[SERVICE...]" {
+			return nil
+		}
+
+		tested++
+
+		var services []string
+		cmd.Before = nil
+		cmd.Action = func(_ context.Context, c *cli.Command) error {
+			services = c.StringArgs("service")
+			return nil
+		}
+
+		require.NoError(t, cmd.Run(t.Context(), []string{cmd.Name, "web", "db"}))
+		assert.Equal(t, []string{"web", "db"}, services, cmd.Name)
+
+		return nil
+	})
+	require.NoError(t, err)
+	assert.NotZero(t, tested)
 }
 
 // TestE2EDownServiceVolumes pins that down <service> --volumes deletes the service's volumes.

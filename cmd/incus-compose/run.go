@@ -415,7 +415,13 @@ func oneOffCommand(image *client.Image, service types.ServiceConfig) ([]string, 
 
 // newRunCommand implements `incus-compose run`, which `docker compose run`
 // calls a one-off container.
-func newRunCommand() *cli.Command {
+func newRunCommand(g *globalFlags) *cli.Command {
+	var args runArgs
+	var build bool
+	var noBuild bool
+	var builder string
+	var pullPolicy string
+
 	nthArg := 1
 
 	return &cli.Command{
@@ -423,115 +429,134 @@ func newRunCommand() *cli.Command {
 		Usage:         "Run a one-off command on a service",
 		Category:      "compose",
 		ArgsUsage:     "SERVICE [COMMAND] [ARGS...]",
-		ShellComplete: completeServiceFirst,
+		ShellComplete: completeServiceFirst(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "rm",
-				Usage:   "Remove the instance after the command exits",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_RM"),
+				Name:        "rm",
+				Usage:       "Remove the instance after the command exits",
+				Destination: &args.Remove,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_RM"),
 			},
 			&cli.BoolFlag{
-				Name:    "detach",
-				Aliases: []string{"d"},
-				Usage:   "Detached mode: print the instance name and return",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_DETACH"),
+				Name:        "detach",
+				Aliases:     []string{"d"},
+				Usage:       "Detached mode: print the instance name and return",
+				Destination: &args.Detach,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_DETACH"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "env",
-				Aliases: []string{"e"},
-				Usage:   "Set environment variables (KEY=VALUE). May be specified multiple times.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_ENV"),
+				Name:        "env",
+				Aliases:     []string{"e"},
+				Usage:       "Set environment variables (KEY=VALUE). May be specified multiple times.",
+				Destination: &args.Env,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_ENV"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "label",
-				Aliases: []string{"l"},
-				Usage:   "Add a label (KEY=VALUE). May be specified multiple times.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_LABEL"),
+				Name:        "label",
+				Aliases:     []string{"l"},
+				Usage:       "Add a label (KEY=VALUE). May be specified multiple times.",
+				Destination: &args.Labels,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_LABEL"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "volume",
-				Aliases: []string{"v"},
-				Usage:   "Bind mount a volume. May be specified multiple times.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_VOLUME"),
+				Name:        "volume",
+				Aliases:     []string{"v"},
+				Usage:       "Bind mount a volume. May be specified multiple times.",
+				Destination: &args.Volumes,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_VOLUME"),
 			},
 			&cli.StringSliceFlag{
-				Name:    "publish",
-				Aliases: []string{"p"},
-				Usage:   "Publish a port. May be specified multiple times.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_PUBLISH"),
+				Name:        "publish",
+				Aliases:     []string{"p"},
+				Usage:       "Publish a port. May be specified multiple times.",
+				Destination: &args.Publish,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_PUBLISH"),
 			},
 			&cli.BoolFlag{
-				Name:    "service-ports",
-				Aliases: []string{"P"},
-				Usage:   "Keep the ports the service declares",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_SERVICE_PORTS"),
+				Name:        "service-ports",
+				Aliases:     []string{"P"},
+				Usage:       "Keep the ports the service declares",
+				Destination: &args.ServicePorts,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_SERVICE_PORTS"),
 			},
 			&cli.StringFlag{
-				Name:    "entrypoint",
-				Usage:   "Override the image entrypoint",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_ENTRYPOINT"),
+				Name:        "entrypoint",
+				Usage:       "Override the image entrypoint",
+				Destination: &args.Entrypoint,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_ENTRYPOINT"),
 			},
 			&cli.StringFlag{
 				Name:        "user",
 				Aliases:     []string{"u"},
 				Usage:       "Run as this user",
 				DefaultText: `the instance's UID`,
+				Destination: &args.User,
 				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_USER"),
 			},
 			&cli.StringFlag{
 				Name:        "group",
 				Usage:       "Run as this group",
 				DefaultText: `the instance's GID`,
+				Destination: &args.Group,
 				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_GROUP"),
 			},
 			&cli.StringFlag{
-				Name:    "workdir",
-				Aliases: []string{"w"},
-				Usage:   "Working directory for the command",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_WORKDIR"),
+				Name:        "workdir",
+				Aliases:     []string{"w"},
+				Usage:       "Working directory for the command",
+				Destination: &args.Workdir,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_WORKDIR"),
 			},
 			&cli.StringFlag{
-				Name:    "name",
-				Usage:   "Name for the one-off instance",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_NAME"),
+				Name:        "name",
+				Usage:       "Name for the one-off instance",
+				Destination: &args.Name,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_NAME"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-tty",
-				Aliases: []string{"T"},
-				Usage:   "Disable pseudo-TTY allocation",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_NO_TTY"),
+				Name:        "no-tty",
+				Aliases:     []string{"T"},
+				Usage:       "Disable pseudo-TTY allocation",
+				Destination: &args.NoTTY,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_NO_TTY"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-deps",
-				Usage:   "Don't start the services this one depends on",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_NO_DEPS"),
+				Name:        "no-deps",
+				Usage:       "Don't start the services this one depends on",
+				Destination: &args.NoDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_NO_DEPS"),
 			},
 			&cli.BoolFlag{
-				Name:    "build",
-				Usage:   "Build the image before running, even when it is cached",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_BUILD"),
+				Name:        "build",
+				Usage:       "Build the image before running, even when it is cached",
+				Destination: &build,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_BUILD"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-build",
-				Usage:   "Never build, fail if the image is missing",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_NO_BUILD"),
+				Name:        "no-build",
+				Usage:       "Never build, fail if the image is missing",
+				Destination: &noBuild,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_NO_BUILD"),
 			},
 			&cli.StringFlag{
-				Name:    "builder",
-				Usage:   "Preferred builder, binary name or absolute path. Empty for auto-detect.",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_BUILDER"),
+				Name:        "builder",
+				Usage:       "Preferred builder, binary name or absolute path. Empty for auto-detect.",
+				Destination: &builder,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_BUILDER"),
 			},
 			&cli.StringFlag{
-				Name:    "pull",
-				Usage:   `Pull image before running ("always"|"missing"|"never")`,
-				Value:   "missing",
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_PULL"),
+				Name:        "pull",
+				Usage:       `Pull image before running ("always"|"missing"|"never")`,
+				Value:       "missing",
+				Destination: &pullPolicy,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_PULL"),
 			},
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for creating and stopping the one-off",
-				Value:   2 * time.Minute,
-				Sources: cli.EnvVars("INCUS_COMPOSE_RUN_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for creating and stopping the one-off",
+				Value:       2 * time.Minute,
+				Destination: &args.Timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_RUN_TIMEOUT"),
 			},
 		},
 		// Everything after SERVICE is the command, not our flags.
@@ -545,11 +570,11 @@ func newRunCommand() *cli.Command {
 			// Docker's daemon reclaims a detached one-off when it exits. Nothing
 			// here watches for that, so the two together would delete the
 			// instance the moment its name is printed.
-			if cmd.Bool("rm") && cmd.Bool("detach") {
+			if args.Remove && args.Detach {
 				return errors.New("--rm cannot be used with --detach; remove it yourself, or drop --detach")
 			}
 
-			p, c, err := loadProject(ctx, cmd, client.EnsureProjectWithCreate())
+			p, c, err := loadProject(ctx, g, client.EnsureProjectWithCreate())
 			if err != nil {
 				return err
 			}
@@ -563,50 +588,34 @@ func newRunCommand() *cli.Command {
 			defer c.WarnError(c.Done, "Failure during Client.Done()")
 
 			buildMode := client.BuildAuto
-			if cmd.Bool("build") {
+			if build {
 				buildMode = client.BuildForce
-			} else if cmd.Bool("no-build") {
+			} else if noBuild {
 				buildMode = client.BuildNever
 			}
 
 			pullMode := client.PullMissing
-			switch cmd.String("pull") {
+			switch pullPolicy {
 			case "always":
 				pullMode = client.PullAlways
 			case "never":
 				pullMode = client.PullNever
 			}
 
-			name := cmd.String("name")
-			if name == "" {
-				name = all[0] + "-run-" + strings.ToLower(shared.RandString(8))
+			if args.Name == "" {
+				args.Name = all[0] + "-run-" + strings.ToLower(shared.RandString(8))
 			}
 
-			return run(ctx, p, c, runArgs{
-				Service:      all[0],
-				Command:      all[1:],
-				Entrypoint:   cmd.String("entrypoint"),
-				Env:          cmd.StringSlice("env"),
-				Labels:       cmd.StringSlice("label"),
-				Volumes:      cmd.StringSlice("volume"),
-				Publish:      cmd.StringSlice("publish"),
-				ServicePorts: cmd.Bool("service-ports"),
-				User:         cmd.String("user"),
-				Group:        cmd.String("group"),
-				Workdir:      cmd.String("workdir"),
-				Name:         name,
-				Remove:       cmd.Bool("rm"),
-				NoDeps:       cmd.Bool("no-deps"),
-				Detach:       cmd.Bool("detach"),
-				NoTTY:        cmd.Bool("no-tty"),
-				Build:        client.BuildInfo{Mode: buildMode, PreferredBuilder: cmd.String("builder")},
-				Pull:         pullMode,
-				Timeout:      cmd.Duration("timeout"),
-				Workers:      cmd.Root().Int("workers"),
-				Debug:        cmd.Root().Bool("debug"),
-				Writer:       cmd.Root().Writer,
-				ErrWriter:    cmd.Root().ErrWriter,
-			})
+			args.Service = all[0]
+			args.Command = all[1:]
+			args.Build = client.BuildInfo{Mode: buildMode, PreferredBuilder: builder}
+			args.Pull = pullMode
+			args.Workers = g.Workers
+			args.Debug = g.Debug
+			args.Writer = cmd.Root().Writer
+			args.ErrWriter = cmd.Root().ErrWriter
+
+			return run(ctx, p, c, args)
 		},
 	}
 }

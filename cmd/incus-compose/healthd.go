@@ -608,18 +608,18 @@ func healthdResolve(p *project.Project, c *client.Client) (*client.Client, *clie
 	return hc, inst, nil
 }
 
-func newHealthdCommand() *cli.Command {
+func newHealthdCommand(g *globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:     "healthd",
 		Usage:    "Manage the ic-healthd sidecar",
 		Category: "extensions",
 		Commands: []*cli.Command{
-			newHealthdLogsCommand(),
-			newHealthdReloadCommand(),
-			newHealthdRestartCommand(),
-			newHealthdStatusCommand(),
-			newHealthdUpCommand(),
-			newHealthdDownCommand(),
+			newHealthdLogsCommand(g),
+			newHealthdReloadCommand(g),
+			newHealthdRestartCommand(g),
+			newHealthdStatusCommand(g),
+			newHealthdUpCommand(g),
+			newHealthdDownCommand(g),
 		},
 	}
 }

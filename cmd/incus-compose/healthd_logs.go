@@ -11,16 +11,19 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newHealthdLogsCommand() *cli.Command {
+func newHealthdLogsCommand(g *globalFlags) *cli.Command {
+	var follow bool
+
 	return &cli.Command{
 		Name:  "logs",
 		Usage: "View output from the healthd sidecar",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "follow",
-				Aliases: []string{"f"},
-				Usage:   "Follow log output",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_LOGS_FOLLOW"),
+				Name:        "follow",
+				Aliases:     []string{"f"},
+				Usage:       "Follow log output",
+				Destination: &follow,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_LOGS_FOLLOW"),
 			},
 		},
 		Before: readOnly,
@@ -33,7 +36,7 @@ func newHealthdLogsCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveHealthdTarget(ctx, cmd, globalClient)
+			target, done, err := resolveHealthdTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding healthd", "error", err)
 				return errLogged.Wrap(err)
@@ -56,7 +59,7 @@ func newHealthdLogsCommand() *cli.Command {
 
 			return logs(ctx, c, logsArgs{
 				Instances: []*client.Instance{h},
-				Follow:    cmd.Bool("follow"),
+				Follow:    follow,
 				Writer:    out,
 			})
 		},

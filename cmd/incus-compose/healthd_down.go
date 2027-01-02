@@ -45,21 +45,26 @@ func healthdDownConfirm(w io.Writer, others []string) (bool, error) {
 	return answer == "y" || answer == "yes", nil
 }
 
-func newHealthdDownCommand() *cli.Command {
+func newHealthdDownCommand(g *globalFlags) *cli.Command {
+	var force bool
+	var timeout time.Duration
+
 	return &cli.Command{
 		Name:  "down",
 		Usage: "Stop and remove the ic-healthd sidecar",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "force",
-				Usage:   "Stop the shared ic-healthd without asking, even when other projects rely on it",
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_DOWN_FORCE"),
+				Name:        "force",
+				Usage:       "Stop the shared ic-healthd without asking, even when other projects rely on it",
+				Destination: &force,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_DOWN_FORCE"),
 			},
 			&cli.DurationFlag{
-				Name:    "timeout",
-				Usage:   "Timeout for stopping",
-				Value:   10 * time.Second,
-				Sources: cli.EnvVars("INCUS_COMPOSE_HEALTHD_TIMEOUT"),
+				Name:        "timeout",
+				Usage:       "Timeout for stopping",
+				Value:       10 * time.Second,
+				Destination: &timeout,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_HEALTHD_TIMEOUT"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -73,7 +78,7 @@ func newHealthdDownCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveHealthdTarget(ctx, cmd, globalClient)
+			target, done, err := resolveHealthdTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding healthd", "error", err)
 				return errLogged.Wrap(err)
@@ -83,7 +88,7 @@ func newHealthdDownCommand() *cli.Command {
 			c := target.client
 			global := target.scope == shared.HealthScopeGlobal
 
-			if global && !cmd.Bool("force") {
+			if global && !force {
 				others, err := globalClient.ProjectsWithConfig(shared.HealthScopeKey, shared.HealthScopeGlobal)
 				if err != nil {
 					c.LogError("Listing the projects the shared healthd watches", "error", err)
@@ -118,13 +123,13 @@ func newHealthdDownCommand() *cli.Command {
 			// Replicas of a service share one volume, so all but the last delete says this.
 			c.IgnoreError(client.ActionDelete, client.ErrVolumeInUse)
 
-			if !cmd.Root().Bool("debug") {
+			if !g.Debug {
 				progress := newProgressRenderer(cmd.Root().ErrWriter, progressMode(ctx), noColor, "healthd down")
 				progress.Start(ctx, c)
 				defer progress.Stop(c)
 			}
 
-			if err := healthdTeardown(ctx, c, global, cmd.Duration("timeout")); err != nil {
+			if err := healthdTeardown(ctx, c, global, timeout); err != nil {
 				c.LogError("Removing healthd", "error", err)
 				return errLogged.Wrap(err)
 			}

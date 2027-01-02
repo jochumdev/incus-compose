@@ -12,20 +12,25 @@ import (
 )
 
 func newSelfUpdateCommand() *cli.Command {
+	var draft bool
+	var preRelease bool
+
 	return &cli.Command{
 		Name:     "self-update",
 		Usage:    `Self update incus-compose`,
 		Category: "extensions",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "draft",
-				Usage:   `Also consider draft releases when checking for updates`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_SELF_UPDATE_DRAFT"),
+				Name:        "draft",
+				Usage:       `Also consider draft releases when checking for updates`,
+				Destination: &draft,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_SELF_UPDATE_DRAFT"),
 			},
 			&cli.BoolFlag{
-				Name:    "pre-release",
-				Usage:   `Also consider pre-releases when checking for updates`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_SELF_UPDATE_PRE_RELEASE"),
+				Name:        "pre-release",
+				Usage:       `Also consider pre-releases when checking for updates`,
+				Destination: &preRelease,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_SELF_UPDATE_PRE_RELEASE"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -37,8 +42,8 @@ func newSelfUpdateCommand() *cli.Command {
 			// No Filters: they replace the OS/arch suffix match rather than
 			// narrowing it, so the first matching asset wins whatever it targets.
 			updater, err := selfupdate.NewUpdater(selfupdate.Config{
-				Draft:      cmd.Bool("draft"),
-				Prerelease: cmd.Bool("pre-release"),
+				Draft:      draft,
+				Prerelease: preRelease,
 				Validator:  &selfupdate.ChecksumValidator{UniqueFilename: "checksums.txt"},
 			})
 			if err != nil {

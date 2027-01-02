@@ -124,25 +124,30 @@ func psPorts(devices map[string]map[string]string) []string {
 }
 
 // newPortCommand implements `incus-compose port` similar to `docker compose port`.
-func newPortCommand() *cli.Command {
+func newPortCommand(g *globalFlags) *cli.Command {
+	var index int
+	var protocol string
+
 	return &cli.Command{
 		Name:          "port",
 		Usage:         "Print the host binding of a published port",
 		Category:      "compose",
 		ArgsUsage:     "SERVICE PRIVATE_PORT",
-		ShellComplete: completeServiceFirst,
+		ShellComplete: completeServiceFirst(g),
 		Flags: []cli.Flag{
 			&cli.IntFlag{
-				Name:    "index",
-				Usage:   "Index of the container if service has multiple replicas",
-				Value:   0,
-				Sources: cli.EnvVars("INCUS_COMPOSE_PORT_INDEX"),
+				Name:        "index",
+				Usage:       "Index of the container if service has multiple replicas",
+				Value:       0,
+				Destination: &index,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PORT_INDEX"),
 			},
 			&cli.StringFlag{
-				Name:    "protocol",
-				Usage:   "Protocol of the port, tcp or udp",
-				Value:   "tcp",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PORT_PROTOCOL"),
+				Name:        "protocol",
+				Usage:       "Protocol of the port, tcp or udp",
+				Value:       "tcp",
+				Destination: &protocol,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PORT_PROTOCOL"),
 			},
 		},
 		Before: readOnly,
@@ -154,7 +159,7 @@ func newPortCommand() *cli.Command {
 
 			service, private := args[0], args[1]
 
-			protocol := strings.ToLower(cmd.String("protocol"))
+			protocol = strings.ToLower(protocol)
 			if protocol != "tcp" && protocol != "udp" {
 				return fmt.Errorf("unknown protocol %q, want tcp or udp", protocol)
 			}
@@ -164,7 +169,7 @@ func newPortCommand() *cli.Command {
 				return fmt.Errorf("bad port %q must be a number: %w", private, err)
 			}
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -176,7 +181,7 @@ func newPortCommand() *cli.Command {
 			}
 			defer func() { _ = c.Done() }()
 
-			inst, err := serviceInstance(ctx, c, p, service, cmd.Int("index"))
+			inst, err := serviceInstance(ctx, c, p, service, index)
 			if err != nil {
 				return err
 			}
@@ -198,23 +203,28 @@ func newPortCommand() *cli.Command {
 
 // newPortForwardCommand implements `incus-compose port-forward`, an
 // incus-compose extension without a `docker compose` counterpart.
-func newPortForwardCommand() *cli.Command {
+func newPortForwardCommand(g *globalFlags) *cli.Command {
+	var index int
+	var dryRun bool
+
 	return &cli.Command{
 		Name:          "port-forward",
 		Usage:         "Forward a local TCP port into an instance",
 		Category:      "extensions",
 		ArgsUsage:     "SERVICE TARGET_PORT [LISTEN_PORT]",
-		ShellComplete: completeServiceFirst,
+		ShellComplete: completeServiceFirst(g),
 		Flags: []cli.Flag{
 			&cli.IntFlag{
-				Name:    "index",
-				Usage:   "Index of the container if service has multiple replicas",
-				Value:   0,
-				Sources: cli.EnvVars("INCUS_COMPOSE_PORT_FORWARD_INDEX"),
+				Name:        "index",
+				Usage:       "Index of the container if service has multiple replicas",
+				Value:       0,
+				Destination: &index,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PORT_FORWARD_INDEX"),
 			},
 			&cli.BoolFlag{
-				Name:  "dry-run",
-				Usage: "Print the incus command instead of running it",
+				Name:        "dry-run",
+				Usage:       "Print the incus command instead of running it",
+				Destination: &dryRun,
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -230,7 +240,7 @@ func newPortForwardCommand() *cli.Command {
 				listen = args[2]
 			}
 
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -247,14 +257,14 @@ func newPortForwardCommand() *cli.Command {
 				return errLogged.Wrap(errors.New("the server does not support port forwarding"))
 			}
 
-			inst, err := serviceInstance(ctx, c, p, service, cmd.Int("index"))
+			inst, err := serviceInstance(ctx, c, p, service, index)
 			if err != nil {
 				return err
 			}
 
 			iArgs := []string{"port-forward", inst.IncusName(), target, listen}
 
-			if cmd.Bool("dry-run") {
+			if dryRun {
 				execPath, err := exec.LookPath("incus")
 				if err != nil {
 					return errors.New("'incus' not found in PATH")
@@ -264,7 +274,7 @@ func newPortForwardCommand() *cli.Command {
 				return err
 			}
 
-			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(cmd), []string{"INCUS_PROJECT=" + c.IncusProject()}, iArgs...)
+			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(g.Remote), []string{"INCUS_PROJECT=" + c.IncusProject()}, iArgs...)
 		},
 	}
 }

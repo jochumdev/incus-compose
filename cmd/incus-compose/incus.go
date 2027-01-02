@@ -11,7 +11,7 @@ import (
 
 // newIncusCommand proxies arbitrary incus CLI commands into the current compose project context
 // by injecting INCUS_PROJECT=<sanitized-project-name> into the environment.
-func newIncusCommand() *cli.Command {
+func newIncusCommand(g *globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:            "incus",
 		Usage:           "Run an incus command in the current project context",
@@ -21,7 +21,7 @@ func newIncusCommand() *cli.Command {
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			globalClient := client.New(ctx)
 
-			p, err := project.New().Load(ctx, buildLoadOptions(ctx, cmd)...)
+			p, err := project.New().Load(ctx, buildLoadOptions(ctx, g)...)
 			if err != nil {
 				globalClient.LogError("Loading the project", "error", err)
 				return errLogged.Wrap(err)
@@ -29,7 +29,7 @@ func newIncusCommand() *cli.Command {
 
 			incusProject := client.SanitizeProjectName(p.Name)
 
-			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(cmd), []string{"INCUS_PROJECT=" + incusProject}, cmd.Args().Slice()...)
+			return runIncus(ctx, cmd.Root().Writer, cmd.Root().ErrWriter, proxyRemote(g.Remote), []string{"INCUS_PROJECT=" + incusProject}, cmd.Args().Slice()...)
 		},
 	}
 }

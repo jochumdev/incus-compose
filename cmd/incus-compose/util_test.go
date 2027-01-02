@@ -315,7 +315,7 @@ func TestProxyRemote(t *testing.T) {
 				Commands: []*cli.Command{{
 					Name: "proxy",
 					Action: func(_ context.Context, cmd *cli.Command) error {
-						got = proxyRemote(cmd)
+						got = proxyRemote(cmd.Root().String("remote"))
 						return nil
 					},
 				}},

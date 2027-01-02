@@ -28,7 +28,7 @@ func TestDNSDownConfirmRefusesWithoutATerminal(t *testing.T) {
 func TestDNSDownCommandFlags(t *testing.T) {
 	t.Parallel()
 
-	cmd := newDNSDownCommand()
+	cmd := newDNSDownCommand(&globalFlags{})
 	require.NotNil(t, cmd)
 	assert.Equal(t, "down", cmd.Name)
 

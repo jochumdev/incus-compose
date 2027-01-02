@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -91,32 +90,41 @@ func (c *ContainerStatuses) Table(format string, noColor bool) error {
 	return renderTable(c.Writer, format, header, data, noColor)
 }
 
-func newListCommand() *cli.Command {
+func newListCommand(g *globalFlags) *cli.Command {
+	var format string
+	var noHealthd bool
+	var services []string
+
 	return &cli.Command{
-		Name:          "list",
-		Usage:         "List resources",
-		Category:      "extensions",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "list",
+		Usage:     "List resources",
+		Category:  "extensions",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:  "format",
-				Usage: "Format the output. Values: [table | compact | yaml | json]",
-				Value: "table",
+				Name:        "format",
+				Usage:       "Format the output. Values: [table | compact | yaml | json]",
+				Value:       "table",
+				Destination: &format,
 				Action: func(ctx context.Context, cmd *cli.Command, v string) error {
 					return validateListFormat(v, "table", "compact", "yaml", "json")
 				},
 				Sources: cli.EnvVars("INCUS_COMPOSE_LIST_FORMAT"),
 			},
 			&cli.BoolFlag{
-				Name:    "no-healthd",
-				Usage:   "List the healthd sidecar",
-				Sources: cli.EnvVars("INCUS_COMPOSE_NO_HEALTHD"),
+				Name:        "no-healthd",
+				Usage:       "List the healthd sidecar",
+				Destination: &noHealthd,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_NO_HEALTHD"),
 			},
 		},
 		Before: readOnly,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd)
+			p, c, err := loadProject(ctx, g)
 			if err != nil {
 				return err
 			}
@@ -135,12 +143,11 @@ func newListCommand() *cli.Command {
 			}
 
 			args := filterResourcesArgs{
-				OnlyServices:     cmd.Args().Slice(),
-				WithDependencies: cmd.Bool("with-deps"),
+				OnlyServices: services,
 			}
 			myResources := filterResources(p, resources, args)
 
-			stack := client.NewStack(c, client.StackWorkers(cmd.Root().Int("workers")))
+			stack := client.NewStack(c, client.StackWorkers(g.Workers))
 
 			order, err := p.ServiceOrder(false)
 			if err != nil {
@@ -149,7 +156,7 @@ func newListCommand() *cli.Command {
 			}
 			stack.AddOrdered(order, myResources)
 
-			if !cmd.Bool("no-healthd") {
+			if !noHealthd {
 				// The shared daemon lives outside this project.
 				hc, scope, err := healthdClient(p, c)
 
@@ -187,16 +194,6 @@ func newListCommand() *cli.Command {
 			var rErr error
 
 			w := cmd.Root().Writer
-			if cmd.String("output") != "" {
-				fd, err := os.OpenFile(cmd.String("output"), os.O_APPEND|os.O_CREATE, 0o600)
-				if err != nil {
-					c.LogError(err.Error())
-					return errLogged.Wrap(err)
-				}
-				defer c.WarnError(fd.Close, "Failure during close")
-				w = fd
-			}
-
 			err = stack.ForAction(client.ActionEnsure).Run(ctx, client.ActionEnsure)
 			if err != nil {
 				c.LogWarn("Ensuring the stack", "error", err)
@@ -291,7 +288,6 @@ func newListCommand() *cli.Command {
 				return rErr
 			}
 
-			format := cmd.String("format")
 			switch strings.SplitN(format, ",", 2)[0] {
 			case "table", "compact":
 				err := statuses.Table(format, noColor(ctx))
@@ -313,7 +309,7 @@ func newListCommand() *cli.Command {
 				}
 			default:
 				// This should never happen.
-				c.LogError("Unknown format", "format", cmd.String("format"))
+				c.LogError("Unknown format", "format", format)
 				return errLogged.Wrap(err)
 			}
 

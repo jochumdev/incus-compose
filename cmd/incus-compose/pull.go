@@ -169,39 +169,49 @@ func refreshImages(ctx context.Context, c *client.Client, resources []client.Res
 	return nil
 }
 
-func newPullCommand() *cli.Command {
+func newPullCommand(g *globalFlags) *cli.Command {
+	var args pullArgs
+	var policy string
+
 	return &cli.Command{
-		Name:          "pull",
-		Usage:         "Pull service images",
-		Category:      "compose",
-		ArgsUsage:     "[SERVICE...]",
-		ShellComplete: completeService,
+		Name:      "pull",
+		Usage:     "Pull service images",
+		Category:  "compose",
+		ArgsUsage: "[SERVICE...]",
+		Arguments: []cli.Argument{
+			&cli.StringArgs{Name: "service", Max: -1, Destination: &args.Services},
+		},
+		ShellComplete: completeService(g),
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "ignore-buildable",
-				Usage:   `Ignore images that can be built`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_PULL_IGNORE_BUILDABLE"),
+				Name:        "ignore-buildable",
+				Usage:       `Ignore images that can be built`,
+				Destination: &args.IgnoreBuildable,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PULL_IGNORE_BUILDABLE"),
 			},
 			&cli.BoolFlag{
-				Name:    "ignore-pull-failures",
-				Usage:   `Pull what it can and ignores images with pull failures`,
-				Sources: cli.EnvVars("INCUS_COMPOSE_PULL_IGNORE_PULL_FAILURES"),
+				Name:        "ignore-pull-failures",
+				Usage:       `Pull what it can and ignores images with pull failures`,
+				Destination: &args.IgnorePullFailures,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PULL_IGNORE_PULL_FAILURES"),
 			},
 			&cli.BoolFlag{
-				Name:    "include-deps",
-				Aliases: []string{"with-deps"},
-				Usage:   "Also pull linked services",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PULL_INCLUDE_DEPS"),
+				Name:        "include-deps",
+				Aliases:     []string{"with-deps"},
+				Usage:       "Also pull linked services",
+				Destination: &args.WithDeps,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PULL_INCLUDE_DEPS"),
 			},
 			&cli.StringFlag{
-				Name:    "policy",
-				Usage:   `Apply pull policy ("missing"|"always"|"never")`,
-				Value:   "always",
-				Sources: cli.EnvVars("INCUS_COMPOSE_PULL_POLICY"),
+				Name:        "policy",
+				Usage:       `Apply pull policy ("missing"|"always"|"never")`,
+				Value:       "always",
+				Destination: &policy,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_PULL_POLICY"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			p, c, err := loadProject(ctx, cmd, client.EnsureProjectWithCreate())
+			p, c, err := loadProject(ctx, g, client.EnsureProjectWithCreate())
 			if err != nil {
 				return err
 			}
@@ -221,23 +231,19 @@ func newPullCommand() *cli.Command {
 
 			// Anything unknown keeps the flag's "always" default.
 			pullMode := client.PullAlways
-			switch cmd.String("policy") {
+			switch policy {
 			case "missing":
 				pullMode = client.PullMissing
 			case "never":
 				pullMode = client.PullNever
 			}
 
-			return pull(ctx, p, c, pullArgs{
-				Services:           cmd.Args().Slice(),
-				WithDeps:           cmd.Bool("include-deps"),
-				IgnoreBuildable:    cmd.Bool("ignore-buildable"),
-				IgnorePullFailures: cmd.Bool("ignore-pull-failures"),
-				Pull:               pullMode,
-				Workers:            cmd.Root().Int("workers"),
-				Debug:              cmd.Root().Bool("debug"),
-				Writer:             cmd.Root().ErrWriter,
-			})
+			args.Pull = pullMode
+			args.Workers = g.Workers
+			args.Debug = g.Debug
+			args.Writer = cmd.Root().ErrWriter
+
+			return pull(ctx, p, c, args)
 		},
 	}
 }

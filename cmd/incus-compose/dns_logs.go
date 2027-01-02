@@ -11,16 +11,19 @@ import (
 	"github.com/lxc/incus-compose/client"
 )
 
-func newDNSLogsCommand() *cli.Command {
+func newDNSLogsCommand(g *globalFlags) *cli.Command {
+	var follow bool
+
 	return &cli.Command{
 		Name:  "logs",
 		Usage: "View output from the ic-dns sidecar",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:    "follow",
-				Aliases: []string{"f"},
-				Usage:   "Follow log output",
-				Sources: cli.EnvVars("INCUS_COMPOSE_DNS_LOGS_FOLLOW"),
+				Name:        "follow",
+				Aliases:     []string{"f"},
+				Usage:       "Follow log output",
+				Destination: &follow,
+				Sources:     cli.EnvVars("INCUS_COMPOSE_DNS_LOGS_FOLLOW"),
 			},
 		},
 		Before: readOnly,
@@ -35,7 +38,7 @@ func newDNSLogsCommand() *cli.Command {
 				return err
 			}
 
-			target, done, err := resolveDNSTarget(ctx, cmd, globalClient)
+			target, done, err := resolveDNSTarget(ctx, g, globalClient)
 			if err != nil {
 				globalClient.LogError("Finding dns", "error", err)
 				return errLogged.Wrap(err)
@@ -59,7 +62,7 @@ func newDNSLogsCommand() *cli.Command {
 
 			return logs(ctx, c, logsArgs{
 				Instances: []*client.Instance{d},
-				Follow:    cmd.Bool("follow"),
+				Follow:    follow,
 				Writer:    out,
 			})
 		},

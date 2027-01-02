@@ -10,7 +10,7 @@ import (
 func TestHealthdStatusCommand_Flags(t *testing.T) {
 	t.Parallel()
 
-	cmd := newHealthdStatusCommand()
+	cmd := newHealthdStatusCommand(&globalFlags{})
 	assert.Equal(t, "status", cmd.Name)
 	assert.NotEmpty(t, cmd.Flags)
 
